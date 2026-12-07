@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/new' and u['role'] in TEACHER_ROLES:
             values={k:get(k,200 if k in ('title','organization') else 100) for k in ('title','organization','successor','coordinator',*CONTEXT_FIELDS)}
             def retry(message):
-                return self.respond(new_handover_view(u,token,message,values))
+                return self.respond(new_handover_view(u,self.s['csrf'],message,values))
             if not all(values[k] for k in ('title','organization',*CONTEXT_FIELDS)): return retry('Complete the title, school and class details.')
             from datetime import date
             try: date.fromisoformat(values['transfer_date'])
