@@ -17,3 +17,13 @@ Run python test_workflows.py for isolated HTTP workflow tests. Run python test_h
 
 ## Important limits
 This is a pilot, not a security-certified enterprise service. No email verification, password recovery, SSO, organization tenancy, malware scanning or generative AI. Before handling real sensitive organizational data, implement those controls, enforce storage and request quotas, review authorization, test backups/restoration, add monitoring and conduct independent security and browser/accessibility QA. Never commit a database, secrets or private uploaded documents. 
+
+## Vercel deployment
+
+The repository now includes `vercel.json` and `api/index.py` for the Python serverless runtime. Use Framework Preset **Other**, root directory of the repository, and default build/output settings. Do not specify a static output directory. Select the main branch.
+
+1. In your Vercel project, use Storage / Marketplace to connect a PostgreSQL database (for example, Neon). Review the provider's plan before confirming.
+2. In Project Settings > Environment Variables, confirm a connection string exists as `DATABASE_URL` or `POSTGRES_URL` for the Production environment. Use the provider's pooled TLS-enabled connection URL. Do not paste credentials into GitHub or public messages.
+3. Deploy the latest main commit. Database tables are created automatically. The /health endpoint returns JSON when the configured database initialization succeeds. Open the website and register two separate users to exercise the full workflow.
+
+The landing page is available without a database, but authentication and data routes deliberately respond with 503 until a persistent database is configured. Vercel does not use local SQLite. This creates a fresh PostgreSQL database; existing SQLite data is not migrated. Local Python and Render SQLite configurations still work without DATABASE_URL. Attachments have a 4 MiB per-file limit to stay below Vercel's request limit. Do not use real sensitive data until security and deployment testing are complete.

@@ -102,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
         upload=re.fullmatch(r'/handover/(\d+)/upload',path)
         if upload:
             u=self.u; hid=int(upload[1]); target=f'/handover/{hid}'
-            if not u or not 0<length<=5*1024*1024+65536: return self.fail(400)
+            if not u or not 0<length<=4*1024*1024+65536: return self.fail(400)
             typ=self.headers.get('Content-Type','')
             if not typ.startswith('multipart/form-data') or '\n' in typ or '\r' in typ: return self.fail(400)
             msg=BytesParser(policy=default).parsebytes(('Content-Type: '+typ+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+self.rfile.read(length))
@@ -110,7 +110,7 @@ class Handler(BaseHTTPRequestHandler):
             parts={x.get_param('name',header='content-disposition'):x for x in msg.iter_parts()}
             if 'csrf' not in parts or not hmac.compare_digest(parts['csrf'].get_payload(decode=True) or b'',self.s['csrf'].encode()): return self.fail()
             f=parts.get('file'); name=(f.get_filename() or '').replace('\\','/').split('/')[-1] if f else ''; content=f.get_payload(decode=True) if f else None
-            if not name or len(name)>180 or any(ord(x)<32 for x in name) or Path(name).suffix.lower() not in {'.pdf','.txt','.csv','.png','.jpg','.jpeg','.docx','.xlsx','.pptx'} or not content or len(content)>5*1024*1024: return self.redirect(target,'Invalid file type or size.')
+            if not name or len(name)>180 or any(ord(x)<32 for x in name) or Path(name).suffix.lower() not in {'.pdf','.txt','.csv','.png','.jpg','.jpeg','.docx','.xlsx','.pptx'} or not content or len(content)>4*1024*1024: return self.redirect(target,'Invalid file type or size.')
             with db() as c:
                 c.execute('BEGIN IMMEDIATE'); h=c.execute('SELECT * FROM handovers WHERE id=?',(hid,)).fetchone()
                 if not h or not can_edit(u,h): return self.fail()

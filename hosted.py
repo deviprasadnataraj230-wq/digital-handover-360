@@ -8,7 +8,6 @@ from database import DB, init_db, DEMO, SECURE
 
 if os.environ.get('RENDER') == 'true' and (DEMO or not SECURE):
     raise RuntimeError('Render requires demo disabled and secure cookies enabled.')
-DB.parent.mkdir(parents=True, exist_ok=True)
 init_db()
 
 class Request(Handler):

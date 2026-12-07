@@ -58,7 +58,7 @@ def detail(u,h,tasks,logs,token,q,msg,files):
         body+='</article>'
     if edit: body+=form(base+'/task',token,taskfields(dict(title='',due='',priority='Medium',dependency='')),'Add activity')
     body+='</section><section class="panel"><h2>Documents</h2>'+(''.join(f'<p><a href="{base}/file/{f["id"]}">{e(f["filename"])}</a> · {f["size"]} bytes</p>' for f in files) or '<p>No documents uploaded.</p>')
-    if edit: body+=f'<form method="post" enctype="multipart/form-data" action="{base}/upload"><input type="hidden" name="csrf" value="{e(token)}"><label>File (5 MB maximum)<input type="file" name="file" required></label><button>Upload document</button></form>'
+    if edit: body+=f'<form method="post" enctype="multipart/form-data" action="{base}/upload"><input type="hidden" name="csrf" value="{e(token)}"><label>File (4 MB maximum)<input type="file" name="file" required></label><button>Upload document</button></form>'
     body+='</section><section class="panel"><h2>Knowledge assistant</h2><p>Record-based answers, not generative AI.</p><form method="get">'+field('Ask a question','q',q,True)+'<button>Ask</button></form>'
     if q: body+='<p class="preserve">'+e(assistant_answer(h,tasks,q))+'</p>'
     body+='</section><section class="panel"><h2>Approval</h2>'
