@@ -32,7 +32,10 @@
 document.addEventListener('submit', event => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
-  if (/\/(approve|return|submit)$/.test(form.action) && !window.confirm('Confirm this handover action?')) { event.preventDefault(); return; }
+  if (/\/(approve|return|submit|finalize)$/.test(form.action)) {
+    const message = form.querySelector('[name="acknowledge_missing"]') ? 'Approve this incomplete handover? Missing information will remain recorded.' : 'Confirm this handover action?';
+    if (!window.confirm(message)) { event.preventDefault(); return; }
+  }
   if (form.method.toLowerCase() === 'post') {
     const button = form.querySelector('button');
     if (button) { button.disabled = true; button.textContent = 'Saving…'; }

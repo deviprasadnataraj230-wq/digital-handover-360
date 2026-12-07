@@ -273,9 +273,15 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     if h['status'] not in ('draft','submitted','coordinator_review'): return self.redirect(target,'This handover is already approved.')
                     tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
-                    if readiness(h,tasks)[0]!=100: return self.redirect(target,'Complete all readiness checks first.')
+                    score,gaps,_=readiness(h,tasks)
+                    if score!=100 and get('acknowledge_missing',5)!='1':
+                        return self.redirect(target,'Readiness is incomplete. Use Approve with missing information to confirm administrative approval.')
                     c.execute("UPDATE handovers SET status='approved' WHERE id=?",(hid,))
-                    audit(c,hid,u,'Administrator approved teaching handover'+(' (incoming teacher not assigned)' if not h['successor'] else ''))
+                    note='Administrator approved teaching handover'
+                    if score!=100: note+=f' with incomplete readiness ({score}%): '+('; '.join(gaps))
+                    if not h['successor']: note+=' (incoming teacher not assigned; administrative review only)'
+                    audit(c,hid,u,note)
+                    return self.redirect('/tracker' if get('return_to',20)=='tracker' else target,'Handover approved successfully.'+(' Readiness gaps remain recorded.' if score!=100 else ''))
         return self.redirect('/tracker' if get('return_to',20)=='tracker' else target,'Changes saved.')
 
 if __name__=='__main__':

@@ -194,15 +194,21 @@ def detail(u,h,tasks,logs,token,q,msg,files):
     body+='</section><section class="panel" id="approval"><h2>Approval</h2>'
     if u['role']=='admin':
         if h['status']!='approved':
-            body+='<p>Only the super administrator can approve a complete handover.</p>'
+            body+='<p>The super administrator can approve a handover even when readiness checks are incomplete. Missing information remains visible in the readiness score and approval history.</p>'
             if not h['successor']: body+='<p>No incoming teacher assigned. Approval records an internal administrative review, not receipt by a successor.</p>'
-            body+=form(base+'/approve',token,'','Approve handover')
+            body+=admin_approval_form(base,token,score)
         if h['status']!='draft': body+=form(base+'/return',token,field('Reason for reopening','reason',required=True),'Reopen handover')
     elif edit:
         body+='<p>Assign an incoming teacher and complete every readiness check before submitting for administrator approval.</p>'+form(base+'/submit',token,'','Submit for approval')
     else: body+='<p>Approval and activity controls are managed by the super administrator.</p>'
     body+='</section><section class="panel"><h2>Activity history</h2>'+''.join(f'<p>{e(l["created"])} · {e(l["actor"])} · {e(l["action"])}</p>' for l in logs)+'</section>'
     return page(h['title'],body,u,token,msg)
+
+def admin_approval_form(base,token,score,tracker=False):
+    fields='<input type="hidden" name="return_to" value="tracker">' if tracker else ''
+    if score!=100:
+        fields+='<input type="hidden" name="acknowledge_missing" value="1"><small>Approval will not mark missing information as complete.</small>'
+    return form(base+'/approve',token,fields,'Approve with missing information' if score!=100 else 'Approve handover')
 
 def approval_panel(u,h,token,tasks):
     base=f'/handover/{h["id"]}'
@@ -213,8 +219,8 @@ def approval_panel(u,h,token,tasks):
         out+='<span class="status approved">Approved</span>'
         if u['role']=='admin': out+=f'<a href="{base}#approval">Reopen handover</a>'
     elif u['role']=='admin':
-        if score!=100: out+=f'<a class="button" href="{base}#readiness">Complete readiness checks</a>'
-        else: out+=form(base+'/approve',token,'<input type="hidden" name="return_to" value="tracker">','Approve handover')
+        out+=admin_approval_form(base,token,score,True)
+        if score!=100: out+=f'<a href="{base}#readiness">Review missing information</a>'
         if not h['successor']: out+='<small>Unassigned · administrative review only</small>'
         if status!='draft': out+=f'<a href="{base}#approval">Reopen handover</a>'
     elif can_edit(u,h):
