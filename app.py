@@ -127,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/login','/register') and self.throttled(): return self.respond(page('Try again','<h1>Too many attempts</h1><p>Try again in five minutes.</p>'),429)
         if path=='/register':
             name=get('name',100); username=get('username',200).lower(); pw=data.get('password',[''])[0]; role=get('role',20)
-            if self.u or not name or not re.fullmatch(r'[a-z0-9_]{3,50}',username) or not 12<=len(pw)<=200 or role not in (*TEACHER_ROLES,'coordinator'): return self.redirect('/register','Check name, username, password and role.')
+            if self.u or not name or not re.fullmatch(r'[a-z0-9_]{3,50}',username) or len(pw)<6 or role not in (*TEACHER_ROLES,'coordinator'): return self.redirect('/register','Enter a name, valid username, password of at least 6 characters and role.')
             if role=='coordinator':
                 invite=os.environ.get('SCHOOL_COORDINATOR_INVITE','')
                 if not invite or not hmac.compare_digest(invite.encode(),get('invite',200).encode()): return self.redirect('/register','A valid school coordinator invitation is required.')
@@ -138,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             self.rotate(uid); return self.redirect('/','Account created.')
         if path=='/login':
             with db() as c: u=c.execute('SELECT * FROM users WHERE username=?',(get('username',50).lower(),)).fetchone()
-            if not u or not hmac.compare_digest(password_hash(data.get('password',[''])[0][:200],u['salt']),u['password']): return self.redirect('/login','Invalid login.')
+            if not u or not hmac.compare_digest(password_hash(data.get('password',[''])[0],u['salt']),u['password']): return self.redirect('/login','Invalid login.')
             self.rotate(u['id']); return self.redirect('/')
         u=self.u
         if not u: return self.fail()

@@ -4,7 +4,7 @@ from database import db,FIELDS,CONTEXT_FIELDS,CATEGORIES,TEACHER_ROLES
 from services import readiness,can_edit,assistant_answer
 def e(x): return html.escape(str(x or ''),quote=True)
 def field(label,name,value='',required=False,kind='text'):
-    return f'<label>{e(label)}<input type="{e(kind)}" name="{e(name)}" value="{e(value)}" {"required" if required else ""} {"autocomplete=username" if name=="username" else ""}></label>'
+    return f'<label>{e(label)}<input type="{e(kind)}" name="{e(name)}" value="{e(value)}" {"required" if required else ""} {"autocomplete=username" if name=="username" else ""} {"minlength=6 autocomplete=new-password" if name=="password" and "minimum" in label else "autocomplete=current-password" if name=="password" else ""}></label>'
 def form(path,token,body,button):
     return f'<form method="post" action="{e(path)}"><input type="hidden" name="csrf" value="{e(token)}">{body}<button>{e(button)}</button></form>'
 def page(title,body,u=None,token='',msg=''):
@@ -38,7 +38,7 @@ def landing(token,msg):
       <section class="closing"><div><p class="eyebrow">YOUR NEXT HANDOVER</p><h2>Ready for the next lesson.</h2></div><a class="button" href="/register">Create an account ↗</a></section>"""
     return page('Home',body,msg=msg)
 def login_view(token,msg): return page('Sign in','<section class="auth panel"><p class="eyebrow">YOUR WORKSPACE</p><h1>Welcome back.</h1><p>Sign in to continue your knowledge transfer.</p>'+form('/login',token,field('Username','username',required=True)+field('Password','password',required=True,kind='password'),'Sign in')+'<a href="/register">Create account</a></section>',msg=msg)
-def register_view(token,msg): return page('Register','<section class="auth panel"><p class="eyebrow">GET STARTED</p><h1>Create your account.</h1><p>Staff accounts only. Do not include student names, grades, medical details or other personal student records.</p>'+form('/register',token,field('Display name','name',required=True)+field('Username','username',required=True)+field('Password (12 characters minimum)','password',required=True,kind='password')+'<label>Role<select name="role"><option value="teacher">Teacher</option><option value="coordinator">School coordinator</option></select></label>'+field('Coordinator invitation (only for coordinators)','invite',kind='password'),'Register')+'</section>',msg=msg)
+def register_view(token,msg): return page('Register','<section class="auth panel"><p class="eyebrow">GET STARTED</p><h1>Create your account.</h1><p>Staff accounts only. Do not include student names, grades, medical details or other personal student records.</p>'+form('/register',token,field('Display name','name',required=True)+field('Username','username',required=True)+field('Password (6 characters minimum)','password',required=True,kind='password').replace('type="password"','type="password" minlength="6" autocomplete="new-password"')+'<label>Role<select name="role"><option value="teacher">Teacher</option><option value="coordinator">School coordinator</option></select></label>'+field('Coordinator invitation (only for coordinators)','invite',kind='password'),'Register')+'</section>',msg=msg)
 def audit(c,hid,u,action): c.execute('INSERT INTO audit(handover_id,actor,action) VALUES(?,?,?)',(hid,u['name'],action))
 def dashboard(u,token,msg,q,status,pn):
     with db() as c:

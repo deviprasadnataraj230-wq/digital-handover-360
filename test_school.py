@@ -33,6 +33,21 @@ class Client:
         return self.req(path,dict(values,csrf=token))
 
 class Workflow(unittest.TestCase):
+    def test_password_lengths(self):
+        suffix=uuid.uuid4().hex[:10]
+        for i,password in enumerate(('Six123','LongPassword!'*25)):
+            client=Client()
+            username='pw'+str(i)+suffix
+            status,_,_=client.post('/register',dict(name='Fictional teacher',username=username,password=password,role='teacher'))
+            self.assertEqual(status,303)
+            self.assertIn('Teaching handovers',client.req('/')[2])
+            client.post('/logout',{},'/')
+            client.post('/login',dict(username=username,password=password))
+            self.assertIn('Teaching handovers',client.req('/')[2])
+        client=Client()
+        status,headers,_=client.post('/register',dict(name='Fictional teacher',username='short'+suffix,password='short',role='teacher'))
+        self.assertEqual(status,303)
+        self.assertTrue(headers['Location'].startswith('/register?'))
     def test_staff_handover(self):
         suffix=uuid.uuid4().hex[:10]
         a,b,c,d=Client(),Client(),Client(),Client()

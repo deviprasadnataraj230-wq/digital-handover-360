@@ -98,6 +98,15 @@ def init_db():
                 if DATABASE_URL: c.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {typ}')
                 elif col not in existing: c.execute(f'ALTER TABLE {table} ADD COLUMN {col} {typ}')
         c.execute('CREATE INDEX IF NOT EXISTS idx_coordinator ON handovers(coordinator)')
+        # Optional one-time demo teacher provisioning; never reset an existing account.
+        demo_name=os.environ.get('HANDOVER_SAMPLE_USERNAME','').strip().lower()
+        demo_password=os.environ.get('HANDOVER_SAMPLE_PASSWORD','')
+        if demo_name and len(demo_password)>=6:
+            import re
+            if not re.fullmatch(r'[a-z0-9_]{3,50}',demo_name): raise ValueError('Invalid sample username')
+            if not c.execute('SELECT 1 FROM users WHERE username=?',(demo_name,)).fetchone():
+                salt=secrets.token_hex(16)
+                c.execute('INSERT INTO users(username,name,role,salt,password) VALUES(?,?,?,?,?)',(demo_name,'Demo teacher','teacher',salt,password_hash(demo_password,salt)))
         if DEMO and not c.execute("SELECT 1 FROM meta WHERE key='seeded'").fetchone():
             for username,name,role in DEMO_USERS:
                 salt=secrets.token_hex(16); c.execute('INSERT INTO users(username,name,role,salt,password) VALUES(?,?,?,?,?)',(username,name,role,salt,password_hash('Demo123!',salt)))
