@@ -1,0 +1,70 @@
+"""Integration tests using fictional staff and classes only."""
+import os, tempfile, re, uuid, unittest
+from wsgiref.util import setup_testing_defaults
+from io import BytesIO
+from urllib.parse import urlencode
+
+temp = tempfile.TemporaryDirectory()
+os.environ.setdefault('HANDOVER_DB',temp.name+'/test.db')
+os.environ['HANDOVER_DEMO']='0'
+os.environ['SCHOOL_COORDINATOR_INVITE']='test-invite-not-for-production'
+from hosted import application
+
+class Client:
+    def __init__(self): self.cookie=''
+    def req(self,path,values=None):
+        env={};setup_testing_defaults(env)
+        route,_,query=path.partition('?')
+        env['PATH_INFO']=route;env['QUERY_STRING']=query
+        env['HTTP_COOKIE']=self.cookie
+        env['REMOTE_ADDR']='127.0.0.1'
+        env['REQUEST_METHOD']='POST' if values is not None else 'GET'
+        data=urlencode(values).encode() if values is not None else b''
+        env['CONTENT_LENGTH']=str(len(data));env['CONTENT_TYPE']='application/x-www-form-urlencoded';env['wsgi.input']=BytesIO(data)
+        response={}
+        def start(status,headers):
+            response['status']=int(status.split()[0]);response['headers']=dict(headers)
+        body=b''.join(application(env,start)).decode()
+        if 'Set-Cookie' in response['headers']: self.cookie=response['headers']['Set-Cookie'].split(';')[0]
+        return response['status'],response['headers'],body
+    def post(self,path,values,source=None):
+        _,_,body=self.req(source or path)
+        token=re.search(r'name="csrf" value="([^"]+)"',body).group(1)
+        return self.req(path,dict(values,csrf=token))
+
+class Workflow(unittest.TestCase):
+    def test_staff_handover(self):
+        suffix=uuid.uuid4().hex[:10]
+        a,b,c,d=Client(),Client(),Client(),Client()
+        for client,role,prefix in [(a,'teacher','out'),(b,'teacher','in'),(c,'coordinator','coord'),(d,'teacher','other')]:
+            status,_,_=client.post('/register',dict(name='Fictional staff',username=prefix+suffix,password='FictionalPassword123!',role=role,invite='test-invite-not-for-production'))
+            self.assertEqual(status,303)
+            self.assertIn('Teaching handovers',client.req('/')[2])
+        status,headers,_=a.post('/new',dict(title='Grade 8 Maths',organization='Example school',successor='in'+suffix,coordinator='coord'+suffix,grade='8A',subject='Maths',term='Term 2',transfer_date='2027-01-05'))
+        self.assertEqual(status,303)
+        path=headers['Location'].split('?')[0]
+        self.assertRegex(path,r'^/handover/\d+$')
+        self.assertEqual(d.req(path)[0],403)
+        self.assertIn('Class details',a.req(path)[2])
+        status,headers,_=a.post(path+'/submit',{},path)
+        self.assertEqual(status,303)
+        self.assertIn('Complete all readiness checks',a.req(headers['Location'])[2])
+        self.assertNotIn('Accept teaching handover',b.req(path)[2])
+        status,_,_=a.post(path+'/save',dict(responsibilities='Daily teaching',procedures='Fractions complete; algebra next',contacts='School office',resources='Textbook chapter 3',lessons='Use worked examples'),path)
+        self.assertEqual(status,303)
+        status,_,_=a.post(path+'/task',dict(title='Prepare assessment',due='2027-01-06',priority='High',dependency='Coordinator review',category='Assessment'),path)
+        self.assertEqual(status,303)
+        self.assertIn('100%',a.req(path)[2])
+        a.post(path+'/submit',{},path)
+        self.assertIn('Accept teaching handover',b.req(path)[2])
+        b.post(path+'/approve',{},path)
+        self.assertIn('Give final school approval',c.req(path)[2])
+        c.post(path+'/finalize',{},path)
+        self.assertIn('approved',a.req(path)[2])
+        a.post('/logout',{},'/')
+        self.assertEqual(a.req(path)[0],303)
+        a.post('/login',dict(username='out'+suffix,password='FictionalPassword123!'))
+        self.assertIn('Fractions complete',a.req(path)[2])
+        self.assertEqual(a.req('/health')[0],200)
+
+if __name__=='__main__': unittest.main()

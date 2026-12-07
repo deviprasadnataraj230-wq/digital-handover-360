@@ -5,13 +5,16 @@ ROOT=Path(__file__).resolve().parent
 DB=Path(os.environ.get('HANDOVER_DB', str(ROOT/'handover.db')))
 DATABASE_URL=os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
 IS_VERCEL=os.environ.get("VERCEL")=="1"
-DEMO=os.environ.get("HANDOVER_DEMO")=="1" and not IS_VERCEL
+DEMO=os.environ.get("HANDOVER_DEMO")=="1" and not IS_VERCEL and os.environ.get('RENDER')!='true' and not DATABASE_URL
 SECURE=IS_VERCEL or os.environ.get("HANDOVER_SECURE_COOKIE")=="1"
 if IS_VERCEL and not DATABASE_URL:
     # Never fall back to ephemeral SQLite in a cloud deployment.
     DB=None
-FIELDS={'responsibilities':'Role responsibilities','procedures':'Operational procedures','contacts':'Important contacts','resources':'Essential resources / document links','lessons':'Lessons learned'}
-DEMO_USERS=[('outgoing','Outgoing lead','outgoing'),('successor','Incoming lead','successor'),('admin','Administrator','admin')]
+FIELDS={'responsibilities':'Teaching duties and classroom routines','procedures':'Syllabus coverage and lesson sequence','contacts':'School staff and escalation contacts','resources':'Lesson plans and teaching resources','lessons':'Classroom guidance and continuity notes'}
+TEACHER_ROLES=('outgoing','successor','teacher')
+CATEGORIES=('Lesson / syllabus','Assessment','Classroom duty','Resource / equipment','Meeting / administration','Other')
+CONTEXT_FIELDS={'grade':'Grade / section','subject':'Subject','term':'Academic term','transfer_date':'Handover date'}
+DEMO_USERS=[('outgoing','Departing teacher','outgoing'),('successor','Incoming teacher','successor'),('admin','School coordinator','coordinator')]
 
 def password_hash(pw,salt): return hashlib.pbkdf2_hmac('sha256',pw.encode(),bytes.fromhex(salt),160000).hex()
 class PgRow(dict):
@@ -87,11 +90,20 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_attachments ON attachments(handover_id);
         CREATE INDEX IF NOT EXISTS idx_attempts ON attempts(ip,created);
         CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires);""")
+        # Add school-specific fields without deleting existing records.
+        additions={'handovers':{'grade':"TEXT NOT NULL DEFAULT ''",'subject':"TEXT NOT NULL DEFAULT ''",'term':"TEXT NOT NULL DEFAULT ''",'transfer_date':"TEXT NOT NULL DEFAULT ''",'coordinator':'BIGINT REFERENCES users(id)','no_open_tasks':'INTEGER NOT NULL DEFAULT 0'},'tasks':{'category':"TEXT NOT NULL DEFAULT 'Other'"}}
+        for table, columns in additions.items():
+            existing=set() if DATABASE_URL else {row[1] for row in c.execute(f'PRAGMA table_info({table})').fetchall()}
+            for col,typ in columns.items():
+                if DATABASE_URL: c.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {typ}')
+                elif col not in existing: c.execute(f'ALTER TABLE {table} ADD COLUMN {col} {typ}')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_coordinator ON handovers(coordinator)')
         if DEMO and not c.execute("SELECT 1 FROM meta WHERE key='seeded'").fetchone():
             for username,name,role in DEMO_USERS:
                 salt=secrets.token_hex(16); c.execute('INSERT INTO users(username,name,role,salt,password) VALUES(?,?,?,?,?)',(username,name,role,salt,password_hash('Demo123!',salt)))
             owner=c.execute("SELECT id FROM users WHERE username='outgoing'").fetchone()[0]; successor=c.execute("SELECT id FROM users WHERE username='successor'").fetchone()[0]
-            hid=c.execute('INSERT INTO handovers(title,organization,owner,successor,responsibilities,procedures,contacts,resources,lessons) VALUES(?,?,?,?,?,?,?,?,?)',('Technical club leadership','Campus Robotics Club',owner,successor,'Coordinate club events, maintain project records and assign work.','Hold a weekly meeting and record decisions.','Club faculty coordinator (sample role).','','')).lastrowid
-            c.executemany('INSERT INTO tasks(handover_id,title,due,priority,dependency,done) VALUES(?,?,?,?,?,?)',[(hid,'Confirm event venue','', 'High','Faculty approval',0),(hid,'Update equipment inventory','', 'Medium','',0),(hid,'Archive previous meeting notes','', 'Low','',1)])
+            hid=c.execute('INSERT INTO handovers(title,organization,owner,successor,responsibilities,procedures,contacts,resources,lessons) VALUES(?,?,?,?,?,?,?,?,?)',('Grade 8 mathematics handover','Example School',owner,successor,'Teach Grade 8 mathematics and record lesson progress.','Fractions complete; linear equations next.','Mathematics department coordinator (sample role).','','')).lastrowid
+            c.execute("UPDATE handovers SET grade='8 A',subject='Mathematics',term='Term 2',transfer_date='2027-01-05',coordinator=(SELECT id FROM users WHERE username='admin') WHERE id=?",(hid,))
+            c.executemany('INSERT INTO tasks(handover_id,title,due,priority,dependency,done) VALUES(?,?,?,?,?,?)',[(hid,'Prepare next mathematics assessment','', 'High','Coordinator approval',0),(hid,'Update teaching material inventory','', 'Medium','',0),(hid,'Archive lesson plans','', 'Low','',1)])
             c.execute('INSERT INTO audit(handover_id,actor,action) VALUES(?,?,?)',(hid,'Outgoing lead','Created sample handover'))
             c.execute("INSERT INTO meta VALUES('seeded')")

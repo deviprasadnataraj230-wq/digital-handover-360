@@ -1,29 +1,24 @@
-# Handover360 Premium
+# Handover360 for Schools
 
-A full-stack Python handover workspace with persistent SQLite users, sessions, knowledge, tasks, documents and approval history. The knowledge assistant uses deterministic rules and record-based keyword search (not generative AI).
+A staff-only class handover workspace. Teachers record class context, syllabus coverage, routines, contacts, teaching materials and pending duties. The incoming teacher accepts or requests changes; an optionally assigned coordinator gives final approval. Readiness rules flag missing information. Search and activity history are backed by the database.
 
-## Local use
-Python 3.10+ (3.13 recommended). Run `python app.py` and open http://127.0.0.1:5000. On Windows, START_PREMIUM.bat launches on port 5001. START_DEMO.bat is a separate optional local sample database; never publish that database.
+## Run locally
 
-Register a successor first, sign out, then register an outgoing role holder. Use the successor's exact username to create a handover. Fill knowledge fields, add an activity with deadline and dependency if high priority, submit after 100% readiness, then sign in as the successor to review or request revision and approve.
+Python 3.10+; run `python app.py` and open http://127.0.0.1:5000. The Windows launch scripts are also included. Register two teacher accounts, then create a handover with the incoming teacher's username. For coordinator registration set SCHOOL_COORDINATOR_INVITE to a private, strong random value in the environment before launching. Share it only with the intended staff member. Demo mode is local-only.
 
-## Render deployment
-Use the Blueprint in render.yaml (paid Starter service plus persistent disk). Review pricing before deploying. Connect this GitHub repository in the Render dashboard. The build installs Gunicorn; the start command binds to the Render PORT and serves the WSGI application. The health check is /health. HANDOVER_DB points at /var/data/handover.db; the attached disk is mounted at /var/data. All real records, including attachments, are stored there. Secure cookies are enabled; demo accounts are disabled. No live credentials or database are committed.
+## Deploy on Render and Vercel
 
-For a temporary free preview, create a Python web service manually instead of the Blueprint, use the same build and start commands, set HANDOVER_DB=/tmp/handover.db, HANDOVER_SECURE_COOKIE=1, HANDOVER_DEMO=0. Data will be lost on restart or redeploy; use fictional records only. Vercel's serverless filesystem is not appropriate for this SQLite application without a database migration.
+Both platforms run the same WSGI backend, forms, authorization logic and relational schema. For shared accounts and records on both URLs, provision one PostgreSQL database and set the SAME pooled TLS-enabled DATABASE_URL on both platforms. Never commit the connection string. Users sign in separately on each domain.
 
-## Tests
-Run python test_workflows.py for isolated HTTP workflow tests. Run python test_hosted.py for WSGI checks (when present).
+- Render: import render.yaml as a Blueprint; review its paid Starter service and disk costs. The disk preserves existing SQLite deployments. Set DATABASE_URL in the service environment to use shared PostgreSQL instead. Existing SQLite data is not automatically copied to PostgreSQL.
+- Vercel: Framework Other, repository root, default build and output settings. Deploy main. vercel.json routes to api/index.py. Set DATABASE_URL (or POSTGRES_URL) in production environment variables and redeploy. Without it, only the landing page is available.
+- Optional: set the same private SCHOOL_COORDINATOR_INVITE in both environments to permit coordinator registration.
+- Check /health for database reachability. Create two fictional staff accounts, submit a complete record and test acceptance, then sign in on the other domain to confirm persistence.
 
-## Important limits
-This is a pilot, not a security-certified enterprise service. No email verification, password recovery, SSO, organization tenancy, malware scanning or generative AI. Before handling real sensitive organizational data, implement those controls, enforce storage and request quotas, review authorization, test backups/restoration, add monitoring and conduct independent security and browser/accessibility QA. Never commit a database, secrets or private uploaded documents. 
+## Testing
 
-## Vercel deployment
+`python -m unittest test_school` runs the WSGI workflow against a temporary SQLite database by default. To test PostgreSQL, set DATABASE_URL to a **disposable test database**, install requirements.txt and run the same test. Never run tests against production. Tests generate fictional staff accounts and records. 
 
-The repository now includes `vercel.json` and `api/index.py` for the Python serverless runtime. Use Framework Preset **Other**, root directory of the repository, and default build/output settings. Do not specify a static output directory. Select the main branch.
+## Scope and safety
 
-1. In your Vercel project, use Storage / Marketplace to connect a PostgreSQL database (for example, Neon). Review the provider's plan before confirming.
-2. In Project Settings > Environment Variables, confirm a connection string exists as `DATABASE_URL` or `POSTGRES_URL` for the Production environment. Use the provider's pooled TLS-enabled connection URL. Do not paste credentials into GitHub or public messages.
-3. Deploy the latest main commit. Database tables are created automatically. The /health endpoint returns JSON when the configured database initialization succeeds. Open the website and register two separate users to exercise the full workflow.
-
-The landing page is available without a database, but authentication and data routes deliberately respond with 503 until a persistent database is configured. Vercel does not use local SQLite. This creates a fresh PostgreSQL database; existing SQLite data is not migrated. Local Python and Render SQLite configurations still work without DATABASE_URL. Attachments have a 4 MiB per-file limit to stay below Vercel's request limit. Do not use real sensitive data until security and deployment testing are complete.
+This is a staff workflow pilot, not a student information system. Do not enter student names, marks, medical or disciplinary details, or upload student records. Access is restricted to assigned staff; school membership verification, institutional SSO, password recovery, malware scanning, data retention controls and an independent security audit are not implemented. Use fictional data until these are addressed. The search assistant is deterministic, not generative AI. Existing generic handovers can be updated with class metadata; their existing content is retained, but may need manual rewriting for school use. Database schema additions are non-destructive; back up before migration.

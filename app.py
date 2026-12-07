@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit, urlencode
 from http.cookies import SimpleCookie
 from contextlib import contextmanager
 
-from database import ROOT, DEMO, SECURE, FIELDS, db, init_db, password_hash
+from database import ROOT, DEMO, SECURE, FIELDS, CONTEXT_FIELDS, TEACHER_ROLES, CATEGORIES, db, init_db, password_hash
 from services import readiness, can_view, can_edit
 from views import page, landing, login_view, register_view, dashboard, detail, field, form, e, audit
 class Handler(BaseHTTPRequestHandler):
@@ -52,7 +52,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed=urlsplit(self.path); path=parsed.path; q=parse_qs(parsed.query); msg=q.get('msg',[''])[0][:500]
         if path in ('/style.css','/ui.js'): return self.respond((ROOT/'static'/path[1:]).read_bytes(),typ='text/css; charset=utf-8' if path.endswith('.css') else 'application/javascript; charset=utf-8')
-        if path=='/health': return self.json({'status':'ok'})
+        if path=='/health':
+            with db() as c: c.execute('SELECT 1').fetchone()
+            return self.json({'status':'ok','database':'reachable'})
         self.session(); token=self.s['csrf']; u=self.u
         if not u:
             if path=='/': return self.respond(landing(token,msg))
@@ -68,12 +70,12 @@ class Handler(BaseHTTPRequestHandler):
             body='<div class="eyebrow">ACCOUNT / SETTINGS</div><h1>Your profile</h1><section class="panel"><p>Username: '+e(u['username'])+' · Role: '+e(u['role'])+'</p>'+form('/settings',token,field('Display name','name',u['name'],required=True),'Save profile')+'</section>'
             return self.respond(page('Settings',body,u,token,msg))
         if path=='/activity':
-            with db() as c: rows=c.execute("SELECT a.*,h.title FROM audit a JOIN handovers h ON h.id=a.handover_id WHERE (?='admin' OR h.owner=? OR h.successor=?) ORDER BY a.id DESC LIMIT 100",(u['role'],u['id'],u['id'])).fetchall()
+            with db() as c: rows=c.execute("SELECT a.*,h.title FROM audit a JOIN handovers h ON h.id=a.handover_id WHERE (?='admin' OR h.owner=? OR h.successor=? OR h.coordinator=?) ORDER BY a.id DESC LIMIT 100",(u['role'],u['id'],u['id'],u['id'])).fetchall()
             body='<div class="eyebrow">WORKSPACE / ACTIVITY</div><h1>Activity & notifications</h1><section class="panel">'+(''.join(f'<p class="audit"><a href="/handover/{r["handover_id"]}">{e(r["title"])}</a> · {e(r["actor"])} · {e(r["action"])}<small>{e(r["created"])} UTC</small></p>' for r in rows) or '<p>No activity recorded yet.</p>')+'</section>'
             return self.respond(page('Activity',body,u,token,msg))
         if path=='/api/handovers':
             with db() as c:
-                rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=?) ORDER BY id DESC LIMIT 100",(u['role'],u['id'],u['id'])).fetchall()
+                rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=? OR coordinator=?) ORDER BY id DESC LIMIT 100",(u['role'],u['id'],u['id'],u['id'])).fetchall()
                 records=[{'id':h['id'],'title':h['title'],'organization':h['organization'],'status':h['status'],'readiness':readiness(h,c.execute('SELECT * FROM tasks WHERE handover_id=?',(h['id'],)).fetchall())[0]} for h in rows]
             return self.json({'handovers':records})
         filematch=re.fullmatch(r'/handover/(\d+)/file/(\d+)',path)
@@ -83,14 +85,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not h or not can_view(u,h): return self.fail()
                 f=c.execute('SELECT * FROM attachments WHERE id=? AND handover_id=?',(int(filematch[2]),h['id'])).fetchone()
                 if not f: return self.fail(404)
-            return self.respond(f['content'],typ='application/octet-stream',filename=f['filename'])
-        if path=='/new' and u['role']=='outgoing':
-            options=field('Successor username','successor',required=True)
-            return self.respond(page('New handover','<a href="/">← Dashboard</a><h1>Create handover</h1><section class="panel">'+form('/new',token,field('Role / handover title','title',required=True)+field('Organization','organization',required=True)+options,'Create handover')+'</section>',u,token,msg))
+            return self.respond(bytes(f['content']),typ='application/octet-stream',filename=f['filename'])
+        if path=='/new' and u['role'] in TEACHER_ROLES:
+            options=field('Incoming teacher username','successor',required=True)+field('School coordinator username (optional)','coordinator')+''.join(field(label,key,required=True,kind='date' if key=='transfer_date' else 'text') for key,label in CONTEXT_FIELDS.items())
+            return self.respond(page('New handover','<a href="/">← Dashboard</a><h1>Create handover</h1><section class="panel">'+form('/new',token,field('Handover title','title',required=True)+field('School name','organization',required=True)+options,'Create handover')+'</section>',u,token,msg))
         match=re.fullmatch(r'/handover/(\d+)',path)
         if match:
             with db() as c:
-                hid=int(match[1]); h=c.execute('SELECT h.*,u.name AS recipient FROM handovers h JOIN users u ON h.successor=u.id WHERE h.id=?',(hid,)).fetchone()
+                hid=int(match[1]); h=c.execute('SELECT h.*,u.name AS recipient,co.name AS reviewer FROM handovers h JOIN users u ON h.successor=u.id LEFT JOIN users co ON h.coordinator=co.id WHERE h.id=?',(hid,)).fetchone()
                 if not h or not can_view(u,h): return self.fail()
                 tasks=c.execute('SELECT * FROM tasks WHERE handover_id=? ORDER BY id',(hid,)).fetchall(); logs=c.execute('SELECT * FROM audit WHERE handover_id=? ORDER BY id DESC',(hid,)).fetchall(); files=c.execute('SELECT id,filename,length(content) AS size FROM attachments WHERE handover_id=?',(hid,)).fetchall()
             return self.respond(detail(u,h,tasks,logs,token,q.get('q',[''])[0][:200],msg,files))
@@ -125,7 +127,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/login','/register') and self.throttled(): return self.respond(page('Try again','<h1>Too many attempts</h1><p>Try again in five minutes.</p>'),429)
         if path=='/register':
             name=get('name',100); username=get('username',200).lower(); pw=data.get('password',[''])[0]; role=get('role',20)
-            if self.u or not name or not re.fullmatch(r'[a-z0-9_]{3,50}',username) or not 12<=len(pw)<=200 or role not in ('outgoing','successor'): return self.redirect('/register','Check name, username, password and role.')
+            if self.u or not name or not re.fullmatch(r'[a-z0-9_]{3,50}',username) or not 12<=len(pw)<=200 or role not in (*TEACHER_ROLES,'coordinator'): return self.redirect('/register','Check name, username, password and role.')
+            if role=='coordinator':
+                invite=os.environ.get('SCHOOL_COORDINATOR_INVITE','')
+                if not invite or not hmac.compare_digest(invite.encode(),get('invite',200).encode()): return self.redirect('/register','A valid school coordinator invitation is required.')
             try:
                 with db() as c:
                     salt=secrets.token_hex(16); uid=c.execute('INSERT INTO users(username,name,role,salt,password) VALUES(?,?,?,?,?)',(username,name,role,salt,password_hash(pw,salt))).lastrowid
@@ -144,44 +149,66 @@ class Handler(BaseHTTPRequestHandler):
             if not name: return self.redirect('/settings','Name is required.')
             with db() as c: c.execute('UPDATE users SET name=? WHERE id=?',(name,u['id']))
             return self.redirect('/settings','Profile saved.')
-        if path=='/new' and u['role']=='outgoing':
+        if path=='/new' and u['role'] in TEACHER_ROLES:
             with db() as c:
-                r=c.execute("SELECT id FROM users WHERE username=? AND role='successor'",(get('successor',50).lower(),)).fetchone()
-                if not r or not get('title',200) or not get('organization',200): return self.redirect('/new','Fill all required fields.')
-                hid=c.execute('INSERT INTO handovers(title,organization,owner,successor) VALUES(?,?,?,?)',(get('title',200),get('organization',200),u['id'],r['id'])).lastrowid; audit(c,hid,u,'Created handover')
+                r=c.execute("SELECT id FROM users WHERE username=? AND role IN ('teacher','outgoing','successor')",(get('successor',50).lower(),)).fetchone()
+                coord_name=get('coordinator',50).lower()
+                coord=c.execute("SELECT id FROM users WHERE username=? AND role='coordinator'",(coord_name,)).fetchone() if coord_name else None
+                if not r or r['id']==u['id'] or (coord_name and not coord) or not get('title',200) or not get('organization',200) or not all(get(k,100) for k in CONTEXT_FIELDS): return self.redirect('/new','Enter the school details and valid staff usernames.')
+                from datetime import date
+                try: date.fromisoformat(get('transfer_date',100))
+                except ValueError: return self.redirect('/new','Enter a valid handover date.')
+                hid=c.execute('INSERT INTO handovers(title,organization,owner,successor,coordinator,grade,subject,term,transfer_date) VALUES(?,?,?,?,?,?,?,?,?)',(get('title',200),get('organization',200),u['id'],r['id'],coord['id'] if coord else None,*[get(k,100) for k in CONTEXT_FIELDS])).lastrowid; audit(c,hid,u,'Created teaching handover')
             return self.redirect(f'/handover/{hid}','Handover created.')
-        m=re.fullmatch(r'/handover/(\d+)/(save|task|task_edit|toggle|submit|approve|return)',path)
+        m=re.fullmatch(r'/handover/(\d+)/(save|task|task_edit|toggle|submit|approve|return|context|no_tasks|finalize)',path)
         if not m: return self.fail(404)
         hid=int(m[1]); op=m[2]; target=f'/handover/{hid}'
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); h=c.execute('SELECT * FROM handovers WHERE id=?',(hid,)).fetchone()
             if not h or not can_view(u,h): return self.fail()
-            if op in ('save','task','task_edit','submit') and not can_edit(u,h): return self.fail()
-            if op=='save':
+            if op in ('save','task','task_edit','submit','context','no_tasks') and not can_edit(u,h): return self.fail()
+            if op=='context':
+                from datetime import date
+                if not all(get(k,100) for k in CONTEXT_FIELDS): return self.redirect(target,'Complete the class details.')
+                try: date.fromisoformat(get('transfer_date',100))
+                except ValueError: return self.redirect(target,'Enter a valid date.')
+                c.execute('UPDATE handovers SET grade=?,subject=?,term=?,transfer_date=? WHERE id=?',(*[get(k,100) for k in CONTEXT_FIELDS],hid)); audit(c,hid,u,'Updated class details')
+            elif op=='no_tasks':
+                if not h['no_open_tasks'] and c.execute('SELECT 1 FROM tasks WHERE handover_id=? AND done=0',(hid,)).fetchone(): return self.redirect(target,'Complete the open activities before declaring none pending.')
+                c.execute('UPDATE handovers SET no_open_tasks=1-no_open_tasks WHERE id=?',(hid,)); audit(c,hid,u,'Updated pending-activity declaration')
+            elif op=='save':
                 c.execute('UPDATE handovers SET responsibilities=?,procedures=?,contacts=?,resources=?,lessons=? WHERE id=?',(*[get(k) for k in FIELDS],hid)); audit(c,hid,u,'Updated knowledge')
             elif op in ('task','task_edit'):
-                title=get('title',200); due=get('due',20); p=get('priority',10); dep=get('dependency',200)
-                if not title or p not in ('Low','Medium','High'): return self.redirect(target,'Invalid task details.')
+                title=get('title',200); due=get('due',20); p=get('priority',10); dep=get('dependency',200); category=get('category',50) or 'Other'
+                if not title or p not in ('Low','Medium','High') or category not in CATEGORIES: return self.redirect(target,'Invalid task details.')
                 if due:
                     from datetime import date
                     try: date.fromisoformat(due)
                     except ValueError: return self.redirect(target,'Invalid date.')
-                if op=='task': c.execute('INSERT INTO tasks(handover_id,title,due,priority,dependency) VALUES(?,?,?,?,?)',(hid,title,due,p,dep))
+                if op=='task':
+                    c.execute('INSERT INTO tasks(handover_id,title,due,priority,dependency,category) VALUES(?,?,?,?,?,?)',(hid,title,due,p,dep,category))
+                    c.execute('UPDATE handovers SET no_open_tasks=0 WHERE id=?',(hid,))
                 else:
-                    if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=? WHERE id=? AND handover_id=?',(title,due,p,dep,get('task',20),hid)).rowcount: return self.fail(404)
+                    if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=?,category=? WHERE id=? AND handover_id=?',(title,due,p,dep,category,int(get('task',20)) if get('task',20).isdigit() else -1,hid)).rowcount: return self.fail(404)
                 audit(c,hid,u,'Added activity' if op=='task' else 'Updated activity')
             elif op=='toggle':
-                if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','approved'))): return self.fail()
+                if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return self.fail()
                 if not c.execute('UPDATE tasks SET done=1-done WHERE id=? AND handover_id=?',(get('task',20),hid)).rowcount: return self.fail(404)
-                audit(c,hid,u,'Changed activity completion')
+                c.execute('UPDATE handovers SET no_open_tasks=0 WHERE id=? AND EXISTS (SELECT 1 FROM tasks WHERE handover_id=? AND done=0)',(hid,hid)); audit(c,hid,u,'Changed activity completion')
             elif op=='submit':
                 tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
                 if readiness(h,tasks)[0]!=100: return self.redirect(target,'Complete all readiness checks first.')
                 c.execute("UPDATE handovers SET status='submitted' WHERE id=?",(hid,)); audit(c,hid,u,'Submitted for approval')
-            elif op in ('approve','return'):
-                if u['id']!=h['successor'] or h['status']!='submitted': return self.fail()
+            elif op in ('approve','return','finalize'):
+                incoming=u['id']==h['successor'] and h['status']=='submitted'
+                reviewer=u['id']==h['coordinator'] and h['status']=='coordinator_review'
+                if op=='approve' and not incoming: return self.fail()
+                if op=='finalize' and not reviewer: return self.fail()
+                if op=='return' and not (incoming or reviewer): return self.fail()
                 if op=='return' and not get('reason',500): return self.redirect(target,'Provide a revision reason.')
-                c.execute('UPDATE handovers SET status=? WHERE id=?',('approved' if op=='approve' else 'draft',hid)); audit(c,hid,u,'Approved handover' if op=='approve' else 'Requested revision: '+get('reason',500))
+                status='draft' if op=='return' else ('coordinator_review' if op=='approve' and h['coordinator'] else 'approved')
+                c.execute('UPDATE handovers SET status=? WHERE id=?',(status,hid))
+                audit(c,hid,u,'Requested revision: '+get('reason',500) if op=='return' else 'Incoming teacher accepted' if status=='coordinator_review' else 'Approved teaching handover')
         return self.redirect(target,'Changes saved.')
 
 if __name__=='__main__':
