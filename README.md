@@ -22,3 +22,12 @@ Both platforms run the same WSGI backend, forms, authorization logic and relatio
 ## Scope and safety
 
 This is a staff workflow pilot, not a student information system. Do not enter student names, marks, medical or disciplinary details, or upload student records. Access is restricted to assigned staff; school membership verification, institutional SSO, password recovery, malware scanning, data retention controls and an independent security audit are not implemented. Use fictional data until these are addressed. The search assistant is deterministic, not generative AI. Existing generic handovers can be updated with class metadata; their existing content is retained, but may need manual rewriting for school use. Database schema additions are non-destructive; back up before migration.
+
+
+## Continuity tracking
+- The Task tracker in the navigation shows all authorized handover activities, sorted by deadline, with search and status filters.
+- Tasks can reference a prerequisite in the same handover. Circular links and completion before a prerequisite are rejected.
+- The status is calculated from persisted completion and deadline records in the configured school time zone (HANDOVER_TIMEZONE, default Asia/Kolkata). Blocked overdue tasks are counted in both the overdue and blocked totals. Due soon means within the next seven calendar days, excluding blocked activities.
+- Incoming teachers can complete tasks after acceptance. Each completion records a UTC timestamp; activity history remains available.
+- Each handover offers a JSON export of its context, knowledge, missing fields, activities, document inventory and audit history. File contents must be downloaded individually.
+- Tests cover authentication, approval, access restrictions and prerequisite enforcement. Run python -m unittest test_school against an isolated test database, never against production.

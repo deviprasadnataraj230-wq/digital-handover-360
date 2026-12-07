@@ -11,7 +11,8 @@ from contextlib import contextmanager
 
 from database import ROOT, DEMO, SECURE, FIELDS, CONTEXT_FIELDS, TEACHER_ROLES, CATEGORIES, db, init_db, password_hash
 from services import readiness, can_view, can_edit
-from views import page, landing, login_view, register_view, dashboard, detail, field, form, e, audit
+from tracking import dependency_valid, task_state, summary
+from views import page, landing, login_view, register_view, dashboard, detail, field, form, e, audit, tracker_view
 class Handler(BaseHTTPRequestHandler):
     def new_session(self,user=None):
         self.sid=secrets.token_urlsafe(32); self.s={'user_id':user,'csrf':secrets.token_urlsafe(24),'expires':time.time()+28800}
@@ -69,6 +70,11 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/settings':
             body='<div class="eyebrow">ACCOUNT / SETTINGS</div><h1>Your profile</h1><section class="panel"><p>Username: '+e(u['username'])+' · Role: '+e(u['role'])+'</p>'+form('/settings',token,field('Display name','name',u['name'],required=True),'Save profile')+'</section>'
             return self.respond(page('Settings',body,u,token,msg))
+        if path=='/tracker':
+            with db() as c:
+                hs=c.execute("SELECT h.*, u.name AS recipient, o.name AS sender FROM handovers h JOIN users u ON h.successor=u.id JOIN users o ON h.owner=o.id WHERE (?='admin' OR h.owner=? OR h.successor=? OR h.coordinator=?) ORDER BY h.id DESC",(u['role'],u['id'],u['id'],u['id'])).fetchall()
+                groups=[(h,c.execute('SELECT * FROM tasks WHERE handover_id=? ORDER BY id',(h['id'],)).fetchall()) for h in hs]
+            return self.respond(tracker_view(u,token,msg,groups,q.get('state',[''])[0],q.get('q',[''])[0][:200]))
         if path=='/activity':
             with db() as c: rows=c.execute("SELECT a.*,h.title FROM audit a JOIN handovers h ON h.id=a.handover_id WHERE (?='admin' OR h.owner=? OR h.successor=? OR h.coordinator=?) ORDER BY a.id DESC LIMIT 100",(u['role'],u['id'],u['id'],u['id'])).fetchall()
             body='<div class="eyebrow">WORKSPACE / ACTIVITY</div><h1>Activity & notifications</h1><section class="panel">'+(''.join(f'<p class="audit"><a href="/handover/{r["handover_id"]}">{e(r["title"])}</a> · {e(r["actor"])} · {e(r["action"])}<small>{e(r["created"])} UTC</small></p>' for r in rows) or '<p>No activity recorded yet.</p>')+'</section>'
@@ -78,6 +84,17 @@ class Handler(BaseHTTPRequestHandler):
                 rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=? OR coordinator=?) ORDER BY id DESC LIMIT 100",(u['role'],u['id'],u['id'],u['id'])).fetchall()
                 records=[{'id':h['id'],'title':h['title'],'organization':h['organization'],'status':h['status'],'readiness':readiness(h,c.execute('SELECT * FROM tasks WHERE handover_id=?',(h['id'],)).fetchall())[0]} for h in rows]
             return self.json({'handovers':records})
+        exportmatch=re.fullmatch(r'/handover/(\d+)/export',path)
+        if exportmatch:
+            with db() as c:
+                hid=int(exportmatch[1]); h=c.execute('SELECT * FROM handovers WHERE id=?',(hid,)).fetchone()
+                if not h or not can_view(u,h): return self.fail()
+                tasks=c.execute('SELECT * FROM tasks WHERE handover_id=? ORDER BY id',(hid,)).fetchall()
+                docs=c.execute('SELECT filename,length(content) AS size FROM attachments WHERE handover_id=?',(hid,)).fetchall()
+                logs=c.execute('SELECT actor,action,created FROM audit WHERE handover_id=? ORDER BY id',(hid,)).fetchall()
+                score,gaps,_=readiness(h,tasks)
+                payload={'handover':{k:h[k] for k in ('title','organization','status',*CONTEXT_FIELDS,*FIELDS)},'readiness':score,'missing':gaps,'tracking':summary(tasks),'activities':[dict(t) | {'tracking_state':task_state(t,tasks)} for t in tasks],'documents':[dict(f) for f in docs],'history':[dict(l) for l in logs]}
+            return self.respond(json.dumps(payload,ensure_ascii=False,indent=2),typ='application/json; charset=utf-8',filename=f'handover-{hid}.json')
         filematch=re.fullmatch(r'/handover/(\d+)/file/(\d+)',path)
         if filematch:
             with db() as c:
@@ -179,22 +196,39 @@ class Handler(BaseHTTPRequestHandler):
             elif op=='save':
                 c.execute('UPDATE handovers SET responsibilities=?,procedures=?,contacts=?,resources=?,lessons=? WHERE id=?',(*[get(k) for k in FIELDS],hid)); audit(c,hid,u,'Updated knowledge')
             elif op in ('task','task_edit'):
-                title=get('title',200); due=get('due',20); p=get('priority',10); dep=get('dependency',200); category=get('category',50) or 'Other'
+                title=get('title',200); due=get('due',20); p=get('priority',10); dep=get('dependency',200); category=get('category',50) or 'Other'; dep_raw=get('depends_on',20); task_raw=get('task',20)
                 if not title or p not in ('Low','Medium','High') or category not in CATEGORIES: return self.redirect(target,'Invalid task details.')
                 if due:
                     from datetime import date
                     try: date.fromisoformat(due)
                     except ValueError: return self.redirect(target,'Invalid date.')
+                tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
+                if dep_raw and not dep_raw.isdigit(): return self.redirect(target,'Invalid dependency.')
+                dep_id=int(dep_raw) if dep_raw else None
+                task_id=int(task_raw) if task_raw.isdigit() else None
+                if not dependency_valid(tasks,task_id if op=='task_edit' else None,dep_id): return self.redirect(target,'Dependencies must be in the same handover and cannot form a cycle.')
+                if op=='task_edit' and not any(t['id']==task_id for t in tasks): return self.fail(404)
+                if op=='task_edit' and any(t['id']==task_id and t['done'] for t in tasks) and dep_id and not any(t['id']==dep_id and t['done'] for t in tasks): return self.redirect(target,'Reopen this activity before assigning an unfinished prerequisite.')
                 if op=='task':
-                    c.execute('INSERT INTO tasks(handover_id,title,due,priority,dependency,category) VALUES(?,?,?,?,?,?)',(hid,title,due,p,dep,category))
+                    c.execute('INSERT INTO tasks(handover_id,title,due,priority,dependency,category,depends_on) VALUES(?,?,?,?,?,?,?)',(hid,title,due,p,dep,category,dep_id))
                     c.execute('UPDATE handovers SET no_open_tasks=0 WHERE id=?',(hid,))
                 else:
-                    if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=?,category=? WHERE id=? AND handover_id=?',(title,due,p,dep,category,int(get('task',20)) if get('task',20).isdigit() else -1,hid)).rowcount: return self.fail(404)
-                audit(c,hid,u,'Added activity' if op=='task' else 'Updated activity')
+                    if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=?,category=?,depends_on=? WHERE id=? AND handover_id=?',(title,due,p,dep,category,dep_id,task_id,hid)).rowcount: return self.fail(404)
+                audit(c,hid,u,('Added activity: ' if op=='task' else 'Updated activity: ')+title)
             elif op=='toggle':
                 if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return self.fail()
-                if not c.execute('UPDATE tasks SET done=1-done WHERE id=? AND handover_id=?',(get('task',20),hid)).rowcount: return self.fail(404)
-                c.execute('UPDATE handovers SET no_open_tasks=0 WHERE id=? AND EXISTS (SELECT 1 FROM tasks WHERE handover_id=? AND done=0)',(hid,hid)); audit(c,hid,u,'Changed activity completion')
+                raw=get('task',20)
+                if not raw.isdigit(): return self.fail(404)
+                tid=int(raw)
+                tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
+                task=next((t for t in tasks if t['id']==tid),None)
+                if not task: return self.fail(404)
+                if not task['done'] and task_state(task,tasks)=='Blocked': return self.redirect(target,'Finish the prerequisite activity first.')
+                if task['done'] and any(t['depends_on']==tid and t['done'] for t in tasks): return self.redirect(target,'Reopen completed dependent activities first.')
+                from datetime import datetime, timezone
+                done=0 if task['done'] else 1
+                c.execute('UPDATE tasks SET done=?,completed_at=? WHERE id=? AND handover_id=?',(done,datetime.now(timezone.utc).isoformat() if done else '',tid,hid))
+                c.execute('UPDATE handovers SET no_open_tasks=0 WHERE id=? AND EXISTS (SELECT 1 FROM tasks WHERE handover_id=? AND done=0)',(hid,hid)); audit(c,hid,u,('Completed activity: ' if done else 'Reopened activity: ')+task['title'])
             elif op=='submit':
                 tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
                 if readiness(h,tasks)[0]!=100: return self.redirect(target,'Complete all readiness checks first.')

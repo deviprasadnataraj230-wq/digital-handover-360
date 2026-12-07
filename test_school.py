@@ -1,5 +1,5 @@
 """Integration tests using fictional staff and classes only."""
-import os, tempfile, re, uuid, unittest
+import os, tempfile, re, uuid, unittest, json
 from wsgiref.util import setup_testing_defaults
 from io import BytesIO
 from urllib.parse import urlencode
@@ -70,12 +70,31 @@ class Workflow(unittest.TestCase):
         status,_,_=a.post(path+'/task',dict(title='Prepare assessment',due='2027-01-06',priority='High',dependency='Coordinator review',category='Assessment'),path)
         self.assertEqual(status,303)
         self.assertIn('100%',a.req(path)[2])
+        report=json.loads(a.req(path+'/export')[2])
+        first=report['activities'][0]['id']
+        a.post(path+'/task',dict(title='Publish assessment',due='2027-01-07',priority='High',dependency='',category='Assessment',depends_on=str(first)),path)
+        report=json.loads(a.req(path+'/export')[2])
+        second=next(t['id'] for t in report['activities'] if t['title']=='Publish assessment')
+        self.assertEqual(report['tracking']['blocked'],1)
+        self.assertIn('Publish assessment',a.req('/tracker?state=Blocked')[2])
+        self.assertEqual(d.req(path+'/export')[0],403)
+        _,headers,_=a.post(path+'/task_edit',dict(task=str(first),title='Prepare assessment',due='2027-01-06',priority='High',dependency='Coordinator review',category='Assessment',depends_on=str(second)),path)
+        self.assertIn('cycle',a.req(headers['Location'])[2])
+        _,headers,_=a.post(path+'/toggle',dict(task=str(second)),path)
+        self.assertIn('prerequisite',a.req(headers['Location'])[2])
+        a.post(path+'/toggle',dict(task=str(first)),path)
+        self.assertEqual(json.loads(a.req(path+'/export')[2])['tracking']['blocked'],0)
+        self.assertIn('100%',a.req(path)[2])
         a.post(path+'/submit',{},path)
         self.assertIn('Accept teaching handover',b.req(path)[2])
         b.post(path+'/approve',{},path)
         self.assertIn('Give final school approval',c.req(path)[2])
         c.post(path+'/finalize',{},path)
         self.assertIn('approved',a.req(path)[2])
+        b.post(path+'/toggle',dict(task=str(second)),path)
+        report=json.loads(b.req(path+'/export')[2])
+        self.assertEqual(report['tracking']['completed'],2)
+        self.assertTrue(all(t['completed_at'] for t in report['activities']))
         a.post('/logout',{},'/')
         self.assertEqual(a.req(path)[0],303)
         a.post('/login',dict(username='out'+suffix,password='FictionalPassword123!'))

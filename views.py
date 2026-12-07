@@ -2,13 +2,14 @@ import html
 from urllib.parse import urlencode
 from database import db,FIELDS,CONTEXT_FIELDS,CATEGORIES,TEACHER_ROLES
 from services import readiness,can_edit,assistant_answer
+from tracking import task_state, summary, today
 def e(x): return html.escape(str(x or ''),quote=True)
 def field(label,name,value='',required=False,kind='text'):
     return f'<label>{e(label)}<input type="{e(kind)}" name="{e(name)}" value="{e(value)}" {"required" if required else ""} {"autocomplete=username" if name=="username" else ""} {"minlength=6 autocomplete=new-password" if name=="password" and "minimum" in label else "autocomplete=current-password" if name=="password" else ""}></label>'
 def form(path,token,body,button):
     return f'<form method="post" action="{e(path)}"><input type="hidden" name="csrf" value="{e(token)}">{body}<button>{e(button)}</button></form>'
 def page(title,body,u=None,token='',msg=''):
-    nav='<a href="/login">Sign in</a><a href="/register">Register</a>' if not u else '<a href="/">Dashboard</a><a href="/activity">Activity</a><a href="/settings">Settings</a>'+form('/logout',token,'','Sign out')
+    nav='<a href="/login">Sign in</a><a href="/register">Register</a>' if not u else '<a href="/">Dashboard</a><a href="/tracker">Task tracker</a><a href="/activity">Activity</a><a href="/settings">Settings</a>'+form('/logout',token,'','Sign out')
     return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} | Handover360</title><link rel="stylesheet" href="/style.css"><script defer src="/ui.js"></script></head><body class="{"workspace" if u else "public"}"><a class="skip" href="#main">Skip to content</a><header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Handover<span>360</span></a><nav aria-label="Main navigation">{nav}</nav></header><main id="main">{("<p role=alert class=notice>"+e(msg)+"</p>") if msg else ""}{body}</main><footer>Handover360 · Teaching continuity</footer></body></html>'
 def landing(token,msg):
     body="""<section class="hero editorial">
@@ -43,12 +44,15 @@ def audit(c,hid,u,action): c.execute('INSERT INTO audit(handover_id,actor,action
 def dashboard(u,token,msg,q,status,pn):
     with db() as c:
         rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=? OR coordinator=?) ORDER BY id DESC",(u['role'],u['id'],u['id'],u['id'])).fetchall()
+        task_map={h['id']:c.execute('SELECT * FROM tasks WHERE handover_id=? ORDER BY id',(h['id'],)).fetchall() for h in rows}
+        stats=[summary(ts) for ts in task_map.values()]
         filtered=[h for h in rows if (not status or h['status']==status) and q.lower() in (h['title']+' '+h['organization']+' '+h['grade']+' '+h['subject']).lower()]
         cards=[]
         for h in filtered[(pn-1)*12:pn*12]:
-            score=readiness(h,c.execute('SELECT * FROM tasks WHERE handover_id=?',(h['id'],)).fetchall())[0]
+            score=readiness(h,task_map[h['id']])[0]
             cards.append(f'<article class="panel record"><p class="status {e(h["status"])}">{e(h["status"].replace("_"," "))}</p><h2><a href="/handover/{h["id"]}">{e(h["title"])}</a></h2><p>{e(h["organization"])} · {e(h["grade"])} · {e(h["subject"])}</p><progress max="100" value="{score}"></progress><p class="record-readiness">{score}% ready</p></article>')
     body=f'<p class="eyebrow">YOUR WORKSPACE</p><h1>Teaching handovers</h1><p>Signed in as {e(u["name"])}</p><section class="grid metrics"><article class="panel"><h2>{len(rows)}</h2>Total handovers</article><article class="panel"><h2>{sum(h["status"] in ("submitted","coordinator_review") for h in rows)}</h2>Awaiting approval</article><article class="panel"><h2>{sum(h["status"]=="approved" for h in rows)}</h2>Approved</article></section>'
+    body+='<section class="tracker-strip"><a href="/tracker"><strong>'+str(sum(x['pending'] for x in stats))+'</strong> Open activities</a><a href="/tracker?state=Overdue"><strong>'+str(sum(x['overdue'] for x in stats))+'</strong> Overdue</a><a href="/tracker?state=Blocked"><strong>'+str(sum(x['blocked'] for x in stats))+'</strong> Blocked</a><a href="/tracker?state=Due+soon"><strong>'+str(sum(x['due_soon'] for x in stats))+'</strong> Due in 7 days</a></section>'
     if u['role'] in TEACHER_ROLES: body+='<p><a class="button" href="/new">New handover</a></p>'
     body+='<h2 class="records-heading">Handovers</h2><form method="get" action="/" class="filters">'+field('Search','q',q)+'<label>Status<select name="status">'+''.join(f'<option value="{s}" {"selected" if status==s else ""}>{s.replace("_"," ").title() or "All"}</option>' for s in ('','draft','submitted','coordinator_review','approved'))+'</select></label><button>Filter</button></form><section class="grid records">'+(''.join(cards) or '<div class="panel empty"><h3>No handovers found</h3><p>No matching handovers. Create a handover or change your search filters.</p></div>')+'</section>'
     for n in (pn-1,pn+1):
@@ -57,13 +61,24 @@ def dashboard(u,token,msg,q,status,pn):
 def detail(u,h,tasks,logs,token,q,msg,files):
     hid=h['id']; base=f'/handover/{hid}'; edit=can_edit(u,h); score,gaps,checks=readiness(h,tasks)
     body=f'<a href="/">Dashboard</a><p class="eyebrow">{e(h["status"])}</p><h1>{e(h["title"])}</h1><p>{e(h["organization"])} · Incoming teacher: {e(h["recipient"])} · Coordinator: {e(h["reviewer"]) or "Not assigned"}</p><section class="panel"><h2>Class details</h2>' + (form(base+"/context",token,"".join(field(label,key,h[key],True,"date" if key=="transfer_date" else "text") for key,label in CONTEXT_FIELDS.items()),"Update class details") if edit else "".join(f"<p>{e(label)}: {e(h[key])}</p>" for key,label in CONTEXT_FIELDS.items())) + '</section><section class="panel"><h2>Readiness · {score}%</h2><progress max="100" value="{score}"></progress>'+''.join(f'<p class="check-row {"ok" if ok else "missing"}"><span>{"✓" if ok else "○"}</span>{e(label)}</p>' for label,ok in checks)+'</section><section class="panel"><h2>Teaching notes</h2><p>Use class-level information only. Do not enter identifiable student details.</p>'
+    body+='<div class="record-tools"><a class="secondary-button" href="'+base+'/export">Download handover report ↓</a><a class="secondary-button" href="/tracker">View task tracker ↗</a></div>'
     knowledge=''.join(f'<label>{e(label)}<textarea name="{key}">{e(h[key])}</textarea></label>' for key,label in FIELDS.items())
     body+=form(base+'/save',token,knowledge,'Save knowledge') if edit else ''.join(f'<h3>{e(label)}</h3><p class="preserve">{e(h[key]) or "Not recorded"}</p>' for key,label in FIELDS.items())
     body+='</section><section class="panel"><h2>Upcoming lessons, assessments and duties</h2>'
-    def taskfields(t): return '<label>Activity type<select name="category">'+''.join(f'<option {"selected" if t["category"]==cat else ""}>{e(cat)}</option>' for cat in CATEGORIES)+'</select></label>'+field('Activity','title',t['title'],True)+field('Deadline','due',t['due'],kind='date')+'<label>Priority<select name="priority">'+''.join(f'<option {"selected" if t["priority"]==p else ""}>{p}</option>' for p in ('Low','Medium','High'))+'</select></label>'+field('Dependency','dependency',t['dependency'])
+    stats=summary(tasks)
+    body+=f'<p>{stats["completed"]} of {stats["total"]} activities completed · {stats["overdue"]} overdue · {stats["blocked"]} blocked</p><progress max="100" value="{stats["progress"]}"></progress>'
+    def dependency_options(t):
+        selected=t.get('depends_on') if isinstance(t,dict) else t['depends_on']
+        tid=t.get('id') if isinstance(t,dict) else t['id']
+        return '<label>Prerequisite activity<select name="depends_on"><option value="">None</option>'+''.join(f'<option value="{other["id"]}" {"selected" if selected==other["id"] else ""}>{e(other["title"])}</option>' for other in tasks if other['id']!=tid)+'</select></label>'
+    def taskfields(t): return '<label>Activity type<select name="category">'+''.join(f'<option {"selected" if t["category"]==cat else ""}>{e(cat)}</option>' for cat in CATEGORIES)+'</select></label>'+field('Activity','title',t['title'],True)+field('Deadline','due',t['due'],kind='date')+'<label>Priority<select name="priority">'+''.join(f'<option {"selected" if t["priority"]==p else ""}>{p}</option>' for p in ('Low','Medium','High'))+'</select></label>'+field('Dependency / external blocker notes','dependency',t['dependency'])+dependency_options(t)
     for t in tasks:
         hidden=f'<input type="hidden" name="task" value="{t["id"]}">'
-        body+=f'<article class="task"><h3>{e(t["title"])}</h3><p>{e(t["category"])} · {e(t["priority"])} · {e(t["due"])} · {e(t["dependency"])} · {"Done" if t["done"] else "Open"}</p>'
+        state=task_state(t,tasks)
+        prerequisite=next((other['title'] for other in tasks if other['id']==t['depends_on']),None)
+        body+=f'<article class="task"><div class="task-heading"><span class="status state-{e(state.lower().replace(" ","-"))}">{e(state)}</span><h3>{e(t["title"])}</h3></div><p>{e(t["category"])} · {e(t["priority"])} · {e(t["due"])} · {e(t["dependency"])} · {"Done" if t["done"] else "Open"}</p>'
+        if prerequisite: body+='<p>Prerequisite: '+e(prerequisite)+'</p>'
+        if t['completed_at']: body+='<p>Completed at: '+e(t['completed_at'])+'</p>'
         if edit: body+=form(base+'/task_edit',token,hidden+taskfields(t),'Update activity')
         if edit or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved')): body+=form(base+'/toggle',token,hidden,'Reopen' if t['done'] else 'Mark complete')
         body+='</article>'
@@ -79,3 +94,28 @@ def detail(u,h,tasks,logs,token,q,msg,files):
     if u['id']==h['coordinator'] and h['status']=='coordinator_review': body+=form(base+'/finalize',token,'','Give final school approval')+form(base+'/return',token,field('Revision reason','reason',required=True),'Request correction')
     body+='</section><section class="panel"><h2>Activity history</h2>'+''.join(f'<p>{e(l["created"])} · {e(l["actor"])} · {e(l["action"])}</p>' for l in logs)+'</section>'
     return page(h['title'],body,u,token,msg)
+
+def tracker_view(u,token,msg,groups,state,q):
+    all_rows=[]
+    for h,tasks in groups:
+        for t in tasks:
+            st=task_state(t,tasks)
+            dep=next((p['title'] for p in tasks if p['id']==t['depends_on']),'')
+            all_rows.append((h,t,st,dep))
+    states=('Overdue','Blocked','Due soon','Unscheduled','Upcoming','Completed')
+    def matches(h,t,st,dep):
+        overdue=not t['done'] and bool(t['due']) and t['due']<today().isoformat()
+        return (not state or state==st or (state=='Overdue' and overdue)) and q.lower() in (' '.join((h['title'],h['subject'],t['title'],t['category'],t['dependency'],dep))).lower()
+    rows=[(h,t,st,dep) for h,t,st,dep in all_rows if matches(h,t,st,dep)]
+    rows.sort(key=lambda item:(item[1]['done'],item[1]['due'] or '9999-12-31',item[1]['id']))
+    stats=[summary(tasks) for _,tasks in groups]
+    body='<p class="eyebrow">WORKSPACE / TRACKING</p><h1>Continuity tracker</h1><p>Open work across your assigned handovers. Deadline status uses the school time zone.</p>'
+    body+='<section class="tracker-strip">'+''.join(f'<a href="/tracker?state={e(urlencode({"s":label})[2:])}"><strong>{sum(x[key] for x in stats)}</strong>{e(label)}</a>' for key,label in (('overdue','Overdue'),('blocked','Blocked'),('due_soon','Due soon'),('completed','Completed')))+'</section>'
+    body+='<form method="get" class="filters" action="/tracker">'+field('Search activities','q',q)+'<label>Status<select name="state">'+''.join(f'<option value="{e(v)}" {"selected" if v==state else ""}>{e(v or "All activities")}</option>' for v in ('',*states))+'</select></label><button>Filter</button></form>'
+    body+='<section class="panel tracker-table"><div class="table-scroll"><table><thead><tr><th>Activity</th><th>Handover / owner</th><th>Deadline</th><th>Priority</th><th>Status</th><th>Prerequisite</th></tr></thead><tbody>'
+    for h,t,st,dep in rows:
+        owner=h['sender'] if h['status']=='draft' else h['recipient']
+        body+=f'<tr><td><a href="/handover/{h["id"]}">{e(t["title"])}</a><small>{e(t["category"])}</small></td><td>{e(h["title"])}<small>{e(owner)}</small></td><td>{e(t["due"]) or "Not set"}</td><td>{e(t["priority"])}</td><td><span class="status state-{e(st.lower().replace(" ","-"))}">{e(st)}</span></td><td>{e(dep or t["dependency"]) or "—"}</td></tr>'
+    if not rows: body+='<tr><td colspan="6">No matching activities. Add tasks in a teaching handover.</td></tr>'
+    body+='</tbody></table></div></section>'
+    return page('Continuity tracker',body,u,token,msg)
