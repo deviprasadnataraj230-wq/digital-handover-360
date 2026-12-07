@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: digital-handover-360
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn hosted:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 60
+    healthCheckPath: /health
+    envVars:
+      - key: HANDOVER_DB
+        value: /var/data/handover.db
+      - key: HANDOVER_SECURE_COOKIE
+        value: '1'
+      - key: HANDOVER_DEMO
+        value: '0'
+    disk:
+      name: handover-data
+      mountPath: /var/data
+      sizeGB: 1

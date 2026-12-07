@@ -1,0 +1,192 @@
+"""Handover360: premium local web application. Python 3.10+, no external packages."""
+import html, os, sqlite3, secrets, hashlib, hmac, re, time, json
+from email.parser import BytesParser
+from email.policy import default
+from urllib.parse import quote
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit, urlencode
+from http.cookies import SimpleCookie
+from contextlib import contextmanager
+
+from database import ROOT, DEMO, SECURE, FIELDS, db, init_db, password_hash
+from services import readiness, can_view, can_edit
+from views import page, landing, login_view, register_view, dashboard, detail, field, form, e, audit
+class Handler(BaseHTTPRequestHandler):
+    def new_session(self,user=None):
+        self.sid=secrets.token_urlsafe(32); self.s={'user_id':user,'csrf':secrets.token_urlsafe(24),'expires':time.time()+28800}
+        with db() as c: c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(self.sid.encode()).hexdigest(),user,self.s['csrf'],self.s['expires']))
+    def rotate(self,user=None):
+        with db() as c: c.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(self.sid.encode()).hexdigest(),))
+        self.new_session(user)
+    def session(self):
+        cookie=SimpleCookie()
+        try: cookie.load(self.headers.get('Cookie',''))
+        except Exception: pass
+        sid=cookie.get('handover_session'); self.sid=sid.value if sid else ''
+        with db() as c:
+            c.execute('DELETE FROM sessions WHERE expires<?',(time.time(),))
+            self.s=c.execute('SELECT * FROM sessions WHERE token_hash=?',(hashlib.sha256(self.sid.encode()).hexdigest(),)).fetchone()
+        if not self.s: self.new_session()
+        with db() as c: self.u=c.execute('SELECT * FROM users WHERE id=?',(self.s['user_id'],)).fetchone() if self.s['user_id'] else None
+    def cookie(self):
+        return f'handover_session={self.sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800'+('; Secure' if SECURE else '')
+    def throttled(self):
+        ip=self.client_address[0]; now=time.time()
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE'); c.execute('DELETE FROM attempts WHERE created<?',(now-300,))
+            if c.execute('SELECT count(*) FROM attempts WHERE ip=?',(ip,)).fetchone()[0]>=20: return True
+            c.execute('INSERT INTO attempts VALUES(?,?)',(ip,now))
+        return False
+    def json(self,data,status=200): return self.respond(json.dumps(data),status,'application/json; charset=utf-8')
+    def respond(self,body,status=200,typ='text/html; charset=utf-8',filename=None):
+        data=body.encode() if isinstance(body,str) else body; self.send_response(status); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        if filename: self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(filename,safe=''))
+        self.send_header('Referrer-Policy','no-referrer')
+        if hasattr(self,'sid'): self.send_header('Set-Cookie',self.cookie())
+        self.end_headers(); self.wfile.write(data)
+    def redirect(self,path='/',message=''):
+        if message: path+='?'+urlencode({'msg':message})
+        self.send_response(303); self.send_header('Location',path); self.send_header('Set-Cookie',self.cookie()); self.send_header('Content-Length','0'); self.send_header('Cache-Control','no-store'); self.end_headers()
+    def fail(self,code=403): self.respond(page('Error',f'<h1>{code}</h1><p>Request not permitted or record not found.</p><a href="/">Return home</a>'),code)
+    def do_GET(self):
+        parsed=urlsplit(self.path); path=parsed.path; q=parse_qs(parsed.query); msg=q.get('msg',[''])[0][:500]
+        if path in ('/style.css','/ui.js'): return self.respond((ROOT/'static'/path[1:]).read_bytes(),typ='text/css; charset=utf-8' if path.endswith('.css') else 'application/javascript; charset=utf-8')
+        if path=='/health': return self.json({'status':'ok'})
+        self.session(); token=self.s['csrf']; u=self.u
+        if not u:
+            if path=='/': return self.respond(landing(token,msg))
+            if path=='/login': return self.respond(login_view(token,msg))
+            if path=='/register': return self.respond(register_view(token,msg))
+            if path.startswith('/api/'): return self.json({'error':'Authentication required'},401)
+            return self.redirect('/login')
+        if path in ('/','/login','/register'):
+            try: pn=max(1,min(100000,int(q.get('page',['1'])[0])))
+            except ValueError: pn=1
+            return self.respond(dashboard(u,token,msg,q.get('q',[''])[0][:200],q.get('status',[''])[0],pn))
+        if path=='/settings':
+            body='<div class="eyebrow">ACCOUNT / SETTINGS</div><h1>Your profile</h1><section class="panel"><p>Username: '+e(u['username'])+' · Role: '+e(u['role'])+'</p>'+form('/settings',token,field('Display name','name',u['name'],required=True),'Save profile')+'</section>'
+            return self.respond(page('Settings',body,u,token,msg))
+        if path=='/activity':
+            with db() as c: rows=c.execute("SELECT a.*,h.title FROM audit a JOIN handovers h ON h.id=a.handover_id WHERE (?='admin' OR h.owner=? OR h.successor=?) ORDER BY a.id DESC LIMIT 100",(u['role'],u['id'],u['id'])).fetchall()
+            body='<div class="eyebrow">WORKSPACE / ACTIVITY</div><h1>Activity & notifications</h1><section class="panel">'+(''.join(f'<p class="audit"><a href="/handover/{r["handover_id"]}">{e(r["title"])}</a> · {e(r["actor"])} · {e(r["action"])}<small>{e(r["created"])} UTC</small></p>' for r in rows) or '<p>No activity recorded yet.</p>')+'</section>'
+            return self.respond(page('Activity',body,u,token,msg))
+        if path=='/api/handovers':
+            with db() as c:
+                rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=?) ORDER BY id DESC LIMIT 100",(u['role'],u['id'],u['id'])).fetchall()
+                records=[{'id':h['id'],'title':h['title'],'organization':h['organization'],'status':h['status'],'readiness':readiness(h,c.execute('SELECT * FROM tasks WHERE handover_id=?',(h['id'],)).fetchall())[0]} for h in rows]
+            return self.json({'handovers':records})
+        filematch=re.fullmatch(r'/handover/(\d+)/file/(\d+)',path)
+        if filematch:
+            with db() as c:
+                h=c.execute('SELECT * FROM handovers WHERE id=?',(int(filematch[1]),)).fetchone()
+                if not h or not can_view(u,h): return self.fail()
+                f=c.execute('SELECT * FROM attachments WHERE id=? AND handover_id=?',(int(filematch[2]),h['id'])).fetchone()
+                if not f: return self.fail(404)
+            return self.respond(f['content'],typ='application/octet-stream',filename=f['filename'])
+        if path=='/new' and u['role']=='outgoing':
+            options=field('Successor username','successor',required=True)
+            return self.respond(page('New handover','<a href="/">← Dashboard</a><h1>Create handover</h1><section class="panel">'+form('/new',token,field('Role / handover title','title',required=True)+field('Organization','organization',required=True)+options,'Create handover')+'</section>',u,token,msg))
+        match=re.fullmatch(r'/handover/(\d+)',path)
+        if match:
+            with db() as c:
+                hid=int(match[1]); h=c.execute('SELECT h.*,u.name AS recipient FROM handovers h JOIN users u ON h.successor=u.id WHERE h.id=?',(hid,)).fetchone()
+                if not h or not can_view(u,h): return self.fail()
+                tasks=c.execute('SELECT * FROM tasks WHERE handover_id=? ORDER BY id',(hid,)).fetchall(); logs=c.execute('SELECT * FROM audit WHERE handover_id=? ORDER BY id DESC',(hid,)).fetchall(); files=c.execute('SELECT id,filename,length(content) AS size FROM attachments WHERE handover_id=?',(hid,)).fetchall()
+            return self.respond(detail(u,h,tasks,logs,token,q.get('q',[''])[0][:200],msg,files))
+        return self.fail(404)
+    def do_POST(self):
+        self.session(); path=urlsplit(self.path).path
+        try: length=int(self.headers.get('Content-Length','0'))
+        except ValueError: return self.fail(400)
+        upload=re.fullmatch(r'/handover/(\d+)/upload',path)
+        if upload:
+            u=self.u; hid=int(upload[1]); target=f'/handover/{hid}'
+            if not u or not 0<length<=5*1024*1024+65536: return self.fail(400)
+            typ=self.headers.get('Content-Type','')
+            if not typ.startswith('multipart/form-data') or '\n' in typ or '\r' in typ: return self.fail(400)
+            msg=BytesParser(policy=default).parsebytes(('Content-Type: '+typ+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+self.rfile.read(length))
+            if not msg.is_multipart(): return self.fail(400)
+            parts={x.get_param('name',header='content-disposition'):x for x in msg.iter_parts()}
+            if 'csrf' not in parts or not hmac.compare_digest(parts['csrf'].get_payload(decode=True) or b'',self.s['csrf'].encode()): return self.fail()
+            f=parts.get('file'); name=(f.get_filename() or '').replace('\\','/').split('/')[-1] if f else ''; content=f.get_payload(decode=True) if f else None
+            if not name or len(name)>180 or any(ord(x)<32 for x in name) or Path(name).suffix.lower() not in {'.pdf','.txt','.csv','.png','.jpg','.jpeg','.docx','.xlsx','.pptx'} or not content or len(content)>5*1024*1024: return self.redirect(target,'Invalid file type or size.')
+            with db() as c:
+                c.execute('BEGIN IMMEDIATE'); h=c.execute('SELECT * FROM handovers WHERE id=?',(hid,)).fetchone()
+                if not h or not can_edit(u,h): return self.fail()
+                if c.execute('SELECT count(*) FROM attachments WHERE handover_id=?',(hid,)).fetchone()[0]>=20: return self.redirect(target,'Document limit reached.')
+                c.execute('INSERT INTO attachments(handover_id,filename,content) VALUES(?,?,?)',(hid,name,content)); audit(c,hid,u,'Uploaded document: '+name)
+            return self.redirect(target,'Document uploaded.')
+        if not 0<length<=150000: return self.fail(400)
+        try: data=parse_qs(self.rfile.read(length).decode(),keep_blank_values=True,max_num_fields=30)
+        except (ValueError,UnicodeError): return self.fail(400)
+        get=lambda k,n=12000: data.get(k,[''])[0].strip()[:n]
+        if not hmac.compare_digest(get('csrf').encode(),self.s['csrf'].encode()): return self.fail()
+        if path in ('/login','/register') and self.throttled(): return self.respond(page('Try again','<h1>Too many attempts</h1><p>Try again in five minutes.</p>'),429)
+        if path=='/register':
+            name=get('name',100); username=get('username',200).lower(); pw=data.get('password',[''])[0]; role=get('role',20)
+            if self.u or not name or not re.fullmatch(r'[a-z0-9_]{3,50}',username) or not 12<=len(pw)<=200 or role not in ('outgoing','successor'): return self.redirect('/register','Check name, username, password and role.')
+            try:
+                with db() as c:
+                    salt=secrets.token_hex(16); uid=c.execute('INSERT INTO users(username,name,role,salt,password) VALUES(?,?,?,?,?)',(username,name,role,salt,password_hash(pw,salt))).lastrowid
+            except sqlite3.IntegrityError: return self.redirect('/register','Username unavailable.')
+            self.rotate(uid); return self.redirect('/','Account created.')
+        if path=='/login':
+            with db() as c: u=c.execute('SELECT * FROM users WHERE username=?',(get('username',50).lower(),)).fetchone()
+            if not u or not hmac.compare_digest(password_hash(data.get('password',[''])[0][:200],u['salt']),u['password']): return self.redirect('/login','Invalid login.')
+            self.rotate(u['id']); return self.redirect('/')
+        u=self.u
+        if not u: return self.fail()
+        if path=='/logout':
+            self.rotate(); return self.redirect('/')
+        if path=='/settings':
+            name=get('name',100)
+            if not name: return self.redirect('/settings','Name is required.')
+            with db() as c: c.execute('UPDATE users SET name=? WHERE id=?',(name,u['id']))
+            return self.redirect('/settings','Profile saved.')
+        if path=='/new' and u['role']=='outgoing':
+            with db() as c:
+                r=c.execute("SELECT id FROM users WHERE username=? AND role='successor'",(get('successor',50).lower(),)).fetchone()
+                if not r or not get('title',200) or not get('organization',200): return self.redirect('/new','Fill all required fields.')
+                hid=c.execute('INSERT INTO handovers(title,organization,owner,successor) VALUES(?,?,?,?)',(get('title',200),get('organization',200),u['id'],r['id'])).lastrowid; audit(c,hid,u,'Created handover')
+            return self.redirect(f'/handover/{hid}','Handover created.')
+        m=re.fullmatch(r'/handover/(\d+)/(save|task|task_edit|toggle|submit|approve|return)',path)
+        if not m: return self.fail(404)
+        hid=int(m[1]); op=m[2]; target=f'/handover/{hid}'
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE'); h=c.execute('SELECT * FROM handovers WHERE id=?',(hid,)).fetchone()
+            if not h or not can_view(u,h): return self.fail()
+            if op in ('save','task','task_edit','submit') and not can_edit(u,h): return self.fail()
+            if op=='save':
+                c.execute('UPDATE handovers SET responsibilities=?,procedures=?,contacts=?,resources=?,lessons=? WHERE id=?',(*[get(k) for k in FIELDS],hid)); audit(c,hid,u,'Updated knowledge')
+            elif op in ('task','task_edit'):
+                title=get('title',200); due=get('due',20); p=get('priority',10); dep=get('dependency',200)
+                if not title or p not in ('Low','Medium','High'): return self.redirect(target,'Invalid task details.')
+                if due:
+                    from datetime import date
+                    try: date.fromisoformat(due)
+                    except ValueError: return self.redirect(target,'Invalid date.')
+                if op=='task': c.execute('INSERT INTO tasks(handover_id,title,due,priority,dependency) VALUES(?,?,?,?,?)',(hid,title,due,p,dep))
+                else:
+                    if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=? WHERE id=? AND handover_id=?',(title,due,p,dep,get('task',20),hid)).rowcount: return self.fail(404)
+                audit(c,hid,u,'Added activity' if op=='task' else 'Updated activity')
+            elif op=='toggle':
+                if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','approved'))): return self.fail()
+                if not c.execute('UPDATE tasks SET done=1-done WHERE id=? AND handover_id=?',(get('task',20),hid)).rowcount: return self.fail(404)
+                audit(c,hid,u,'Changed activity completion')
+            elif op=='submit':
+                tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
+                if readiness(h,tasks)[0]!=100: return self.redirect(target,'Complete all readiness checks first.')
+                c.execute("UPDATE handovers SET status='submitted' WHERE id=?",(hid,)); audit(c,hid,u,'Submitted for approval')
+            elif op in ('approve','return'):
+                if u['id']!=h['successor'] or h['status']!='submitted': return self.fail()
+                if op=='return' and not get('reason',500): return self.redirect(target,'Provide a revision reason.')
+                c.execute('UPDATE handovers SET status=? WHERE id=?',('approved' if op=='approve' else 'draft',hid)); audit(c,hid,u,'Approved handover' if op=='approve' else 'Requested revision: '+get('reason',500))
+        return self.redirect(target,'Changes saved.')
+
+if __name__=='__main__':
+    init_db(); port=int(os.environ.get('HANDOVER_PORT','5000')); server=ThreadingHTTPServer((os.environ.get('HANDOVER_HOST','127.0.0.1'),port),Handler)
+    print(f'Handover360 ready: http://127.0.0.1:{port}',flush=True); print('Demo accounts enabled.' if DEMO else 'Register your own account.',flush=True)
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass
+    finally: server.server_close()
