@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                 f=c.execute('SELECT * FROM attachments WHERE id=? AND handover_id=?',(int(filematch[2]),h['id'])).fetchone()
                 if not f: return self.fail(404)
             return self.respond(bytes(f['content']),typ='application/octet-stream',filename=f['filename'])
-        if path=='/new' and u['role'] in TEACHER_ROLES:
+        if path=='/new' and u['role'] in (*TEACHER_ROLES,'admin'):
             return self.respond(new_handover_view(u,token,msg))
         match=re.fullmatch(r'/handover/(\d+)',path)
         if match:
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
             if not name: return self.redirect('/settings','Name is required.')
             with db() as c: c.execute('UPDATE users SET name=? WHERE id=?',(name,u['id']))
             return self.redirect('/settings','Profile saved.')
-        if path=='/new' and u['role'] in TEACHER_ROLES:
+        if path=='/new' and u['role'] in (*TEACHER_ROLES,'admin'):
             values={k:get(k,200 if k in ('title','organization') else 100) for k in ('title','organization','successor','coordinator',*CONTEXT_FIELDS)}
             def retry(message):
                 return self.respond(new_handover_view(u,self.s['csrf'],message,values))
@@ -233,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=?,category=?,depends_on=? WHERE id=? AND handover_id=?',(title,due,p,dep,category,dep_id,task_id,hid)).rowcount: return self.fail(404)
                 audit(c,hid,u,('Added activity: ' if op=='task' else 'Updated activity: ')+title)
             elif op in ('block','unblock'):
-                if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return self.fail()
+                if u['role']!='admin': return self.fail()
                 raw=get('task',20)
                 if not raw.isdigit(): return self.fail(404)
                 task=c.execute('SELECT * FROM tasks WHERE id=? AND handover_id=?',(int(raw),hid)).fetchone()
@@ -244,7 +244,7 @@ class Handler(BaseHTTPRequestHandler):
                 c.execute('UPDATE tasks SET block_reason=? WHERE id=? AND handover_id=?',(reason,task['id'],hid))
                 audit(c,hid,u,('Blocked activity: '+reason+' — ' if reason else 'Cleared external blocker: ')+task['title'])
             elif op=='toggle':
-                if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return self.fail()
+                if u['role']!='admin': return self.fail()
                 raw=get('task',20)
                 if not raw.isdigit(): return self.fail(404)
                 tid=int(raw)
@@ -258,20 +258,24 @@ class Handler(BaseHTTPRequestHandler):
                 c.execute('UPDATE tasks SET done=?,completed_at=? WHERE id=? AND handover_id=?',(done,datetime.now(timezone.utc).isoformat() if done else '',tid,hid))
                 c.execute('UPDATE handovers SET no_open_tasks=0 WHERE id=? AND EXISTS (SELECT 1 FROM tasks WHERE handover_id=? AND done=0)',(hid,hid)); audit(c,hid,u,('Completed activity: ' if done else 'Reopened activity: ')+task['title'])
             elif op=='submit':
-                if not h['successor']: return self.redirect(target,'Assign a registered incoming teacher before submitting.')
+                if not h['successor'] and u['role']!='admin': return self.redirect(target,'Assign a registered incoming teacher before submitting.')
                 tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
                 if readiness(h,tasks)[0]!=100: return self.redirect(target,'Complete all readiness checks first.')
                 c.execute("UPDATE handovers SET status='submitted' WHERE id=?",(hid,)); audit(c,hid,u,'Submitted for approval')
             elif op in ('approve','return','finalize'):
-                incoming=u['id']==h['successor'] and h['status']=='submitted'
-                reviewer=u['id']==h['coordinator'] and h['status']=='coordinator_review'
-                if op=='approve' and not incoming: return self.fail()
-                if op=='finalize' and not reviewer: return self.fail()
-                if op=='return' and not (incoming or reviewer): return self.fail()
-                if op=='return' and not get('reason',500): return self.redirect(target,'Provide a revision reason.')
-                status='draft' if op=='return' else ('coordinator_review' if op=='approve' and h['coordinator'] else 'approved')
-                c.execute('UPDATE handovers SET status=? WHERE id=?',(status,hid))
-                audit(c,hid,u,'Requested revision: '+get('reason',500) if op=='return' else 'Incoming teacher accepted' if status=='coordinator_review' else 'Approved teaching handover')
+                if u['role']!='admin': return self.fail()
+                if op=='return':
+                    if h['status']=='draft': return self.redirect(target,'This handover is already a draft.')
+                    reason=get('reason',500)
+                    if not reason: return self.redirect(target,'Provide a revision reason.')
+                    c.execute("UPDATE handovers SET status='draft' WHERE id=?",(hid,))
+                    audit(c,hid,u,'Administrator reopened handover: '+reason)
+                else:
+                    if h['status'] not in ('draft','submitted','coordinator_review'): return self.redirect(target,'This handover is already approved.')
+                    tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
+                    if readiness(h,tasks)[0]!=100: return self.redirect(target,'Complete all readiness checks first.')
+                    c.execute("UPDATE handovers SET status='approved' WHERE id=?",(hid,))
+                    audit(c,hid,u,'Administrator approved teaching handover'+(' (incoming teacher not assigned)' if not h['successor'] else ''))
         return self.redirect('/tracker' if get('return_to',20)=='tracker' else target,'Changes saved.')
 
 if __name__=='__main__':

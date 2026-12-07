@@ -98,10 +98,26 @@ def init_db():
                 if DATABASE_URL: c.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {typ}')
                 elif col not in existing: c.execute(f'ALTER TABLE {table} ADD COLUMN {col} {typ}')
         c.execute('CREATE INDEX IF NOT EXISTS idx_coordinator ON handovers(coordinator)')
+        # A privileged account is provisioned only by trusted deployment settings.
+        admin_name=os.environ.get('HANDOVER_ADMIN_USERNAME','').strip().lower()
+        admin_password=os.environ.get('HANDOVER_ADMIN_PASSWORD','')
+        if admin_name and admin_password:
+            import re
+            if not re.fullmatch(r'[a-z0-9_]{3,50}',admin_name) or len(admin_password)<16:
+                raise ValueError('Invalid administrator configuration')
+            account=c.execute('SELECT * FROM users WHERE username=?',(admin_name,)).fetchone()
+            if account:
+                if account['role']!='admin' or account['password']!=password_hash(admin_password,account['salt']):
+                    salt=secrets.token_hex(16)
+                    c.execute('UPDATE users SET role=?,salt=?,password=? WHERE id=?',('admin',salt,password_hash(admin_password,salt),account['id']))
+                    c.execute('DELETE FROM sessions WHERE user_id=?',(account['id'],))
+            else:
+                salt=secrets.token_hex(16)
+                c.execute('INSERT INTO users(username,name,role,salt,password) VALUES(?,?,?,?,?)',(admin_name,'Super administrator','admin',salt,password_hash(admin_password,salt)))
         # Optional one-time demo teacher provisioning; never reset an existing account.
         demo_name=os.environ.get('HANDOVER_SAMPLE_USERNAME','').strip().lower()
         demo_password=os.environ.get('HANDOVER_SAMPLE_PASSWORD','')
-        if demo_name and len(demo_password)>=6:
+        if demo_name and demo_name!=admin_name and len(demo_password)>=6:
             import re
             if not re.fullmatch(r'[a-z0-9_]{3,50}',demo_name): raise ValueError('Invalid sample username')
             if not c.execute('SELECT 1 FROM users WHERE username=?',(demo_name,)).fetchone():

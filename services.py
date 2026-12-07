@@ -27,4 +27,4 @@ def assistant_answer(h,tasks,question):
     return '\n'.join(hits) or 'No matching information in this handover. Ask the outgoing role holder to add it.'
 
 def can_view(u,h): return u['role']=='admin' or u['id'] in (h['owner'],h['successor'],h['coordinator'])
-def can_edit(u,h): return u['id']==h['owner'] and h['status']=='draft'
+def can_edit(u,h): return (u['role']=='admin' or u['id']==h['owner']) and h['status']=='draft'
