@@ -22,3 +22,9 @@ html,body,.public,.workspace,.workspace-content{background:#000000}
 .public nav a:last-child{background:#fafafa;color:#000;border:1px solid #fafafa}
 .brand>span:last-child{color:#a3a3a3}
 @media(max-width:760px){.entry-layout{grid-template-columns:1fr;min-height:0;gap:24px}.public main{padding:32px 20px}.entry-intro h1{font-size:42px}.auth.panel{padding:24px}}
+
+/* Campus photograph: authentic facade in silver monochrome, black staff portal. */
+.entry-art.campus-art{margin:28px 0 0;max-width:560px;position:relative;background:#000;border:0;overflow:visible}
+.campus-art img{display:block;width:100%;height:auto;object-fit:contain;border:1px solid #303030;border-radius:8px;background:#000}
+.campus-art figcaption{font-size:12px;letter-spacing:.04em;color:#aaa;margin-top:10px;padding:0 2px}
+@media(max-width:760px){.entry-art.campus-art{display:block;max-width:340px;margin:18px 0 0}.campus-art figcaption{font-size:11px}}

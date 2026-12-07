@@ -18,6 +18,10 @@ def app(environ, start_response):
         env['PATH_INFO'] = path
         env['QUERY_STRING'] = urlencode([(k,v) for k,v in pairs if k != '__route'])
     path = env.get('PATH_INFO','/')
+    if path=='/sit-campus.webp':
+        payload=(ROOT/'static'/'sit-campus.webp').read_bytes()
+        start_response('200 OK',[('Content-Type','image/webp'),('Cache-Control','public, max-age=3600'),('X-Content-Type-Options','nosniff')])
+        return [payload]
     if not (os.environ.get('DATABASE_URL') or os.environ.get('POSTGRES_URL')):
         if path in ('/style.css','/ui.js'):
             name=path[1:]
