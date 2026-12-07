@@ -10,48 +10,28 @@ def form(path,token,body,button):
     return f'<form method="post" action="{e(path)}"><input type="hidden" name="csrf" value="{e(token)}">{body}<button>{e(button)}</button></form>'
 def page(title,body,u=None,token='',msg=''):
     brand='<a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>Handover<span>360</span></a>'
+    theme='<button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.3A8.7 8.7 0 0 1 9.7 3.5a8.8 8.8 0 1 0 10.8 10.8Z"/></svg><span class="theme-label">Light mode</span></button>'
     alert='<p role="alert" class="notice">'+e(msg)+'</p>' if msg else ''
-    head=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>{e(title)} | Handover360</title><link rel="stylesheet" href="/style.css"><script defer src="/ui.js"></script></head>'
+    head=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>{e(title)} | Handover360</title><link rel="stylesheet" href="/style.css"><script src="/ui.js"></script></head>'
     if u:
         links=[('Dashboard','/','▤'),('Task tracker','/tracker','☷'),('Calendar','/calendar','▦'),('Activity','/activity','◷'),('Settings','/settings','⚙')]
         nav=''.join(f'<a href="{path}" {"aria-current=page" if title==label or (label=="Task tracker" and title=="Continuity tracker") else ""}><span aria-hidden="true">{symbol}</span>{label}</a>' for label,path,symbol in links)
         role='School coordinator' if u['role']=='coordinator' else 'Teacher' if u['role'] in TEACHER_ROLES else 'Administrator'
-        return head+f'<body class="workspace"><a class="skip" href="#main">Skip to content</a><aside class="sidebar">{brand}<div class="school-tag">School workspace</div><nav aria-label="Workspace">{nav}</nav><div class="sidebar-bottom"><div class="identity"><span class="avatar" aria-hidden="true">{e(u["name"][:1].upper())}</span><div><strong>{e(u["name"])}</strong><small>{e(role)}</small></div></div>{form("/logout",token,"","Sign out")}</div></aside><div class="workspace-content"><header class="workspace-header"><span>School workspace</span><a href="/tracker">Task tracker</a></header><main id="main">{alert}{body}</main><footer>Handover360 · School workspace</footer></div></body></html>'
-    return head+f'<body class="public"><a class="skip" href="#main">Skip to content</a><header>{brand}<nav aria-label="Main navigation"><a href="/login">Sign in</a><a href="/register">Create account</a></nav></header><main id="main">{alert}{body}</main><footer>Handover360 · Staff access</footer></body></html>'
-
-def artwork():
-    return """<figure class="entry-art product-art" aria-label="Example handover workspace">
-      <div class="sample-window">
-        <div class="sample-toolbar"><span class="sample-app"><span aria-hidden="true">▤</span> Handover workspace</span><span class="sample-caption">Example</span></div>
-        <div class="sample-main">
-          <div class="sample-meta"><span>Teaching handover</span><span class="sample-pill">Draft</span></div>
-          <h3>Grade 8 · Mathematics</h3><div class="sample-people"><span><i>O</i> Outgoing teacher</span><b aria-hidden="true">→</b><span><i>I</i> Incoming teacher</span></div>
-          <div class="sample-readiness"><span>Handover readiness</span><strong>75%</strong></div>
-          <div class="sample-progress"><span></span></div>
-          <div class="sample-checklist">
-            <div><span class="sample-icon good" aria-hidden="true">✓</span><span>Responsibilities</span><small>Recorded</small></div>
-            <div><span class="sample-icon good" aria-hidden="true">✓</span><span>Teaching resources</span><small>Recorded</small></div>
-            <div><span class="sample-icon good" aria-hidden="true">✓</span><span>Pending activities</span><small>Recorded</small></div>
-            <div><span class="sample-icon wait" aria-hidden="true">!</span><span>Dependency notes</span><small>Missing</small></div>
-          </div>
-        </div>
-        <div class="sample-footer"><span><b>02</b> Open activities</span><span><b>01</b> Blocked</span><span><b>01</b> Completed</span></div>
-      </div>
-      <div class="sample-note">Illustrative workspace · Sign in to view your records</div>
-    </figure>"""
+        return head+f'<body class="workspace"><a class="skip" href="#main">Skip to content</a><aside class="sidebar">{brand}<div class="school-tag">School workspace</div><nav aria-label="Workspace">{nav}</nav><div class="sidebar-bottom">{theme}<div class="identity"><span class="avatar" aria-hidden="true">{e(u["name"][:1].upper())}</span><div><strong>{e(u["name"])}</strong><small>{e(role)}</small></div></div>{form("/logout",token,"","Sign out")}</div></aside><div class="workspace-content"><header class="workspace-header"><span>School workspace</span><a href="/tracker">Task tracker</a></header><main id="main">{alert}{body}</main><footer>Handover360 · School workspace</footer></div></body></html>'
+    return head+f'<body class="public"><a class="skip" href="#main">Skip to content</a><header>{brand}<nav aria-label="Main navigation">{theme}<a href="/login">Sign in</a><a href="/register">Create account</a></nav></header><main id="main">{alert}{body}</main><footer>Handover360 · Staff access</footer></body></html>'
 
 def login_form(token):
     return form('/login',token,field('Username','username',required=True)+field('Password','password',required=True,kind='password'),'Sign in')
 
 def landing(token,msg):
-    return page('Home','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Handover management</h1><p>Manage class handovers, teaching resources and pending activities.</p>'+artwork()+'</div><section class="auth panel"><h2>Sign in</h2><p>Access your school workspace.</p>'+login_form(token)+'<p class="auth-switch">New staff member? <a href="/register">Create an account</a></p></section></section>',msg=msg)
+    return page('Home','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Handover management</h1><p>Manage class handovers, teaching resources and pending activities.</p></div><section class="auth panel"><h2>Sign in</h2><p>Access your school workspace.</p>'+login_form(token)+'<p class="auth-switch">New staff member? <a href="/register">Create an account</a></p></section></section>',msg=msg)
 
 def login_view(token,msg):
-    return page('Sign in','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Handover management</h1><p>Manage class handovers, teaching resources and pending activities.</p>'+artwork()+'</div><section class="auth panel"><h2>Sign in</h2><p>Access your school workspace.</p>'+login_form(token)+'<p class="auth-switch">New staff member? <a href="/register">Create an account</a></p></section></section>',msg=msg)
+    return page('Sign in','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Handover management</h1><p>Manage class handovers, teaching resources and pending activities.</p></div><section class="auth panel"><h2>Sign in</h2><p>Access your school workspace.</p>'+login_form(token)+'<p class="auth-switch">New staff member? <a href="/register">Create an account</a></p></section></section>',msg=msg)
 
 def register_view(token,msg):
     fields=field('Display name','name',required=True)+field('Username','username',required=True)+field('Password (6 characters minimum)','password',required=True,kind='password')+'<label>Role<select name="role"><option value="teacher">Teacher</option><option value="coordinator">School coordinator</option></select></label><details class="invite"><summary>Coordinator invitation</summary>'+field('Invitation code','invite',kind='password')+'</details>'
-    return page('Register','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Create your staff account</h1><p>Register to manage your assigned teaching handovers.</p>'+artwork()+'</div><section class="auth panel"><h2>Create account</h2>'+form('/register',token,fields,'Create account')+'<p class="auth-switch">Already registered? <a href="/login">Sign in</a></p><small>Use fictional data for demonstrations. Do not enter identifiable student records.</small></section></section>',msg=msg)
+    return page('Register','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Create your staff account</h1><p>Register to manage your assigned teaching handovers.</p></div><section class="auth panel"><h2>Create account</h2>'+form('/register',token,fields,'Create account')+'<p class="auth-switch">Already registered? <a href="/login">Sign in</a></p><small>Use fictional data for demonstrations. Do not enter identifiable student records.</small></section></section>',msg=msg)
 def audit(c,hid,u,action): c.execute('INSERT INTO audit(handover_id,actor,action) VALUES(?,?,?)',(hid,u['name'],action))
 def dashboard_charts(rows,task_map,stats):
     from collections import Counter
@@ -66,7 +46,7 @@ def dashboard_charts(rows,task_map,stats):
     def ring(value,label,sub,has_data):
         radius=46
         circumference=2*pi*radius
-        return f'<div class="chart-ring"><svg viewBox="0 0 120 120" role="img" aria-label="{e(label)}: {value if has_data else "No data"}{ "%" if has_data else ""}"><circle cx="60" cy="60" r="{radius}" fill="none" stroke="#292929" stroke-width="10"/><circle cx="60" cy="60" r="{radius}" fill="none" stroke="#eeeeee" stroke-width="10" stroke-dasharray="{circumference*value/100:.2f} {circumference:.2f}" transform="rotate(-90 60 60)"/><text x="60" y="59" text-anchor="middle" dominant-baseline="middle" fill="#fafafa" font-size="23" font-weight="600">{str(value)+"%" if has_data else "—"}</text></svg><div><strong>{e(label)}</strong><small>{e(sub)}</small></div></div>'
+        return f'<div class="chart-ring"><svg viewBox="0 0 120 120" role="img" aria-label="{e(label)}: {value if has_data else "No data"}{ "%" if has_data else ""}"><circle cx="60" cy="60" r="{radius}" fill="none" stroke="var(--chart-track)" stroke-width="10"/><circle cx="60" cy="60" r="{radius}" fill="none" stroke="var(--chart-ink)" stroke-width="10" stroke-dasharray="{circumference*value/100:.2f} {circumference:.2f}" transform="rotate(-90 60 60)"/><text x="60" y="59" text-anchor="middle" dominant-baseline="middle" fill="var(--ink)" font-size="23" font-weight="600">{str(value)+"%" if has_data else "—"}</text></svg><div><strong>{e(label)}</strong><small>{e(sub)}</small></div></div>'
     def bars(items,denominator):
         out=''
         for label,count,color in items:
