@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                 f=c.execute('SELECT * FROM attachments WHERE id=? AND handover_id=?',(int(filematch[2]),h['id'])).fetchone()
                 if not f: return self.fail(404)
             return self.respond(bytes(f['content']),typ='application/octet-stream',filename=f['filename'])
-        if path=='/new' and u['role'] in TEACHER_ROLES':
+        if path=='/new' and u['role'] in TEACHER_ROLES:
             return self.respond(new_handover_view(u,token,msg))
         match=re.fullmatch(r'/handover/(\d+)',path)
         if match:
