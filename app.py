@@ -52,7 +52,6 @@ class Handler(BaseHTTPRequestHandler):
     def fail(self,code=403): self.respond(page('Error',f'<h1>{code}</h1><p>Request not permitted or record not found.</p><a href="/">Return home</a>'),code)
     def do_GET(self):
         parsed=urlsplit(self.path); path=parsed.path; q=parse_qs(parsed.query); msg=q.get('msg',[''])[0][:500]
-        if path=='/sit-campus.webp': return self.respond((ROOT/'static'/'sit-campus.webp').read_bytes(),typ='image/webp')
         if path in ('/style.css','/ui.js'): return self.respond((ROOT/'static'/path[1:]).read_bytes(),typ='text/css; charset=utf-8' if path.endswith('.css') else 'application/javascript; charset=utf-8')
         if path=='/health':
             with db() as c: c.execute('SELECT 1').fetchone()
