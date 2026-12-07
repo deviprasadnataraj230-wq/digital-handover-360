@@ -77,6 +77,14 @@ class Workflow(unittest.TestCase):
         status,_,_=a.post(path+'/task',dict(title='Prepare assessment',due='2027-01-06',priority='High',dependency='Coordinator review',category='Assessment'),path)
         self.assertEqual(status,303)
         self.assertIn('100%',a.req(path)[2])
+        self.assertIn('Schedule',a.req('/')[2])
+        cal=a.req('/calendar?month=2027-01&date=2027-01-06')[2]
+        self.assertIn('January 2027',cal)
+        self.assertIn('Prepare assessment',cal)
+        self.assertIn('Grade 8 Maths',cal)
+        self.assertNotIn('Prepare assessment',d.req('/calendar?month=2027-01')[2])
+        self.assertEqual(Client().req('/calendar')[0],303)
+        self.assertIn('Calendar',a.req('/calendar?month=invalid')[2])
         token=re.search(r'name="csrf" value="([^"]+)"',a.req(path)[2]).group(1)
         boundary='fictional-file-test'
         content=b'Fictional lesson plan: practice linear equations.'

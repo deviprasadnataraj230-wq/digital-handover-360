@@ -13,7 +13,7 @@ def page(title,body,u=None,token='',msg=''):
     alert='<p role="alert" class="notice">'+e(msg)+'</p>' if msg else ''
     head=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>{e(title)} | Handover360</title><link rel="stylesheet" href="/style.css"><script defer src="/ui.js"></script></head>'
     if u:
-        links=[('Dashboard','/','▤'),('Task tracker','/tracker','☷'),('Activity','/activity','◷'),('Settings','/settings','⚙')]
+        links=[('Dashboard','/','▤'),('Task tracker','/tracker','☷'),('Calendar','/calendar','▦'),('Activity','/activity','◷'),('Settings','/settings','⚙')]
         nav=''.join(f'<a href="{path}" {"aria-current=page" if title==label or (label=="Task tracker" and title=="Continuity tracker") else ""}><span aria-hidden="true">{symbol}</span>{label}</a>' for label,path,symbol in links)
         role='School coordinator' if u['role']=='coordinator' else 'Teacher' if u['role'] in TEACHER_ROLES else 'Administrator'
         return head+f'<body class="workspace"><a class="skip" href="#main">Skip to content</a><aside class="sidebar">{brand}<div class="school-tag">School workspace</div><nav aria-label="Workspace">{nav}</nav><div class="sidebar-bottom"><div class="identity"><span class="avatar" aria-hidden="true">{e(u["name"][:1].upper())}</span><div><strong>{e(u["name"])}</strong><small>{e(role)}</small></div></div>{form("/logout",token,"","Sign out")}</div></aside><div class="workspace-content"><header class="workspace-header"><span>School workspace</span><a href="/tracker">Task tracker</a></header><main id="main">{alert}{body}</main><footer>Handover360 · School workspace</footer></div></body></html>'
@@ -77,6 +77,83 @@ def dashboard_charts(rows,task_map,stats):
     activities=[('Completed',states['Completed'],'complete'),('Overdue',states['Overdue'],'overdue'),('Blocked',states['Blocked'],'warning'),('Due soon',states['Due soon'],'neutral'),('Upcoming',states['Upcoming'],'neutral'),('Unscheduled',states['Unscheduled'],'neutral')]
     return '<section class="dashboard-analytics" aria-label="Live handover analytics"><div class="analytics-heading"><h2>Handover analytics</h2><small>All your assigned handovers · live records</small></div><div class="analytics-grid"><article class="panel chart-panel"><h3>Completion &amp; readiness</h3>'+ring(pct,'Activity completion',f'{done} of {total} activities complete',bool(total))+ring(avg,'Average readiness',f'{len(rows)} handovers',bool(rows))+'</article><article class="panel chart-panel"><h3>Handover status</h3>'+bars(stages,len(rows))+'<small>'+('Create a handover to see progress.' if not rows else 'Share of all assigned handovers')+'</small></article><article class="panel chart-panel"><h3>Activity status</h3>'+bars(activities,total)+'<small>Each activity appears in one status; blocked takes precedence over overdue.</small><a class="analytics-link" href="/tracker">Open task tracker →</a></article></div></section>'
 
+def calendar_panel(rows,task_map,month='',selected='',compact=False):
+    import calendar
+    from datetime import date
+    from collections import defaultdict
+    current=today()
+    try:
+        first=date.fromisoformat(month+'-01')
+        if not 1901<=first.year<=9998: raise ValueError()
+    except (ValueError,TypeError):
+        first=current.replace(day=1)
+    try:
+        chosen=date.fromisoformat(selected)
+        if (chosen.year,chosen.month)!=(first.year,first.month): raise ValueError()
+    except (ValueError,TypeError):
+        chosen=current if (current.year,current.month)==(first.year,first.month) else first
+    events=defaultdict(list)
+    def add(raw,title,hid,kind,state):
+        try: day=date.fromisoformat(raw)
+        except (ValueError,TypeError): return
+        if (day.year,day.month)==(first.year,first.month):
+            events[day].append((title,hid,kind,state))
+    for h in rows:
+        add(h['transfer_date'],h['title'],h['id'],'Handover','Handover')
+        for task in task_map[h['id']]:
+            add(task['due'],task['title'],h['id'],'Deadline',task_state(task,task_map[h['id']],current))
+    def shift(delta):
+        n=first.year*12+first.month-1+delta
+        return date(n//12,n%12+1,1)
+    def link(day):
+        return '/calendar?'+urlencode({'month':day.strftime('%Y-%m'),'date':day.isoformat()})
+    label=first.strftime('%B %Y')
+    out=f'<section class="panel calendar-panel{" compact-calendar" if compact else ""}" aria-label="Handover calendar"><div class="calendar-header"><div><h2>{"Schedule" if compact else label}</h2><small>Today · {current:%d %B %Y} · School time zone</small></div>'
+    if compact: out+='<a class="calendar-control" href="/calendar">Full calendar →</a>'
+    else:
+        out+=f'<div class="calendar-nav"><a class="calendar-control" href="{e(link(shift(-1)))}" aria-label="Previous month">‹</a><a class="calendar-control" href="{e(link(current))}">Today</a><a class="calendar-control" href="{e(link(shift(1)))}" aria-label="Next month">›</a><form method="get" action="/calendar"><input type="month" name="month" value="{first:%Y-%m}" aria-label="Choose month and year" min="1901-01" max="9998-12"><button type="submit">Go</button></form></div>'
+    out+='</div>'
+    if compact: out+=f'<h3 class="calendar-month">{e(label)}</h3>'
+    out+='<div class="calendar-grid">'
+    for name in ('Mon','Tue','Wed','Thu','Fri','Sat','Sun'):
+        out+=f'<div class="calendar-weekday">{name}</div>'
+    for week in calendar.Calendar(0).monthdatescalendar(first.year,first.month):
+        for day in week:
+            if day.month!=first.month:
+                out+='<div class="calendar-cell calendar-blank"></div>'
+                continue
+            items=events[day]
+            cls='calendar-cell'+(' is-today' if day==current else '')+(' is-selected' if day==chosen else '')
+            out+=f'<a class="{cls}" href="{e(link(day))}" aria-label="{day:%d %B %Y}, {len(items)} events"{" aria-current=date" if day==current else ""}><span class="calendar-day">{day.day}</span>'
+            if items:
+                if compact: out+=f'<span class="calendar-dot"></span><span class="calendar-count">{len(items)}</span>'
+                else:
+                    for title,hid,kind,state in items[:2]:
+                        color='complete' if state=='Completed' else 'overdue' if state=='Overdue' else 'warning' if state=='Blocked' else 'neutral'
+                        out+=f'<span class="calendar-event {color}">{e(title)}</span>'
+                    if len(items)>2: out+=f'<small>+{len(items)-2} more</small>'
+            out+='</a>'
+    out+='</div>'
+    if compact:
+        upcoming=[(day,item) for day in sorted(events) if day>=current for item in events[day] if item[3]!='Completed'][:3]
+        out+='<div class="calendar-agenda"><h3>Upcoming this month</h3>'
+        for day,(title,hid,kind,state) in upcoming:
+            out+=f'<a class="agenda-row" href="/handover/{hid}"><span>{day:%d %b}</span><div>{e(title)}<small>{e(kind)} · {e(state)}</small></div></a>'
+        if not upcoming: out+='<p>No upcoming dates this month.</p>'
+    else:
+        out+=f'<div class="calendar-agenda"><h3>{chosen:%A, %d %B %Y}</h3>'
+        for title,hid,kind,state in events[chosen]:
+            out+=f'<a class="agenda-row" href="/handover/{hid}"><span>{e(kind)}</span><div>{e(title)}<small>{e(state)}</small></div><span>→</span></a>'
+        if not events[chosen]: out+='<p>No scheduled events on this date.</p>'
+    return out+'</div></section>'
+
+def calendar_view(u,token,msg,month='',selected=''):
+    with db() as c:
+        rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=? OR coordinator=?) ORDER BY id DESC",(u['role'],u['id'],u['id'],u['id'])).fetchall()
+        task_map={h['id']:c.execute('SELECT * FROM tasks WHERE handover_id=? ORDER BY id',(h['id'],)).fetchall() for h in rows}
+    body='<p class="eyebrow">Workspace / Schedule</p><h1>Calendar</h1><p>Track handover dates and activity deadlines. Select a date to open its agenda.</p>'+calendar_panel(rows,task_map,month,selected)
+    return page('Calendar',body,u,token,msg)
+
 def dashboard(u,token,msg,q,status,pn):
     with db() as c:
         rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=? OR coordinator=?) ORDER BY id DESC",(u['role'],u['id'],u['id'],u['id'])).fetchall()
@@ -90,6 +167,7 @@ def dashboard(u,token,msg,q,status,pn):
     body=f'<div class="workspace-title"><div><p class="eyebrow">Overview</p><h1>Teaching handovers</h1><p>Signed in as {e(u["name"])}</p></div></div><section class="grid metrics"><article class="panel"><h2>{len(rows)}</h2>Total handovers</article><article class="panel"><h2>{sum(h["status"] in ("submitted","coordinator_review") for h in rows)}</h2>Awaiting approval</article><article class="panel"><h2>{sum(h["status"]=="approved" for h in rows)}</h2>Approved</article></section>'
     body+='<section class="tracker-strip"><a href="/tracker"><strong>'+str(sum(x['pending'] for x in stats))+'</strong> Open activities</a><a href="/tracker?state=Overdue"><strong>'+str(sum(x['overdue'] for x in stats))+'</strong> Overdue</a><a href="/tracker?state=Blocked"><strong>'+str(sum(x['blocked'] for x in stats))+'</strong> Blocked</a><a href="/tracker?state=Due+soon"><strong>'+str(sum(x['due_soon'] for x in stats))+'</strong> Due in 7 days</a></section>'
     body+=dashboard_charts(rows,task_map,stats)
+    body+=calendar_panel(rows,task_map,compact=True)
     if u['role'] in TEACHER_ROLES: body+='<p><a class="button" href="/new">New handover</a></p>'
     body+='<h2 class="records-heading">Handovers</h2><form method="get" action="/" class="filters">'+field('Search','q',q)+'<label>Status<select name="status">'+''.join(f'<option value="{s}" {"selected" if status==s else ""}>{s.replace("_"," ").title() or "All"}</option>' for s in ('','draft','submitted','coordinator_review','approved'))+'</select></label><button>Filter</button></form><section class="grid records">'+(''.join(cards) or '<div class="panel empty"><h3>No handovers found</h3><p>No matching handovers. Create a handover or change your search filters.</p></div>')+'</section>'
     for n in (pn-1,pn+1):

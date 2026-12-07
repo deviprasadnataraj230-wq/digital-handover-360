@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from database import ROOT, DEMO, SECURE, FIELDS, CONTEXT_FIELDS, TEACHER_ROLES, CATEGORIES, db, init_db, password_hash
 from services import readiness, can_view, can_edit
 from tracking import dependency_valid, task_state, summary
-from views import page, landing, login_view, register_view, dashboard, detail, field, form, e, audit, tracker_view
+from views import page, landing, login_view, register_view, dashboard, detail, field, form, e, audit, tracker_view, calendar_view
 class Handler(BaseHTTPRequestHandler):
     def new_session(self,user=None):
         self.sid=secrets.token_urlsafe(32); self.s={'user_id':user,'csrf':secrets.token_urlsafe(24),'expires':time.time()+28800}
@@ -67,6 +67,8 @@ class Handler(BaseHTTPRequestHandler):
             try: pn=max(1,min(100000,int(q.get('page',['1'])[0])))
             except ValueError: pn=1
             return self.respond(dashboard(u,token,msg,q.get('q',[''])[0][:200],q.get('status',[''])[0],pn))
+        if path=='/calendar':
+            return self.respond(calendar_view(u,token,msg,q.get('month',[''])[0],q.get('date',[''])[0]))
         if path=='/settings':
             body='<div class="eyebrow">ACCOUNT / SETTINGS</div><h1>Your profile</h1><section class="panel"><p>Username: '+e(u['username'])+' · Role: '+e(u['role'])+'</p>'+form('/settings',token,field('Display name','name',u['name'],required=True),'Save profile')+'</section>'
             return self.respond(page('Settings',body,u,token,msg))
