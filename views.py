@@ -20,7 +20,58 @@ def page(title,body,u=None,token='',msg=''):
     return head+f'<body class="public"><a class="skip" href="#main">Skip to content</a><header>{brand}<nav aria-label="Main navigation"><a href="/login">Sign in</a><a href="/register">Create account</a></nav></header><main id="main">{alert}{body}</main><footer>Handover360 · Staff access</footer></body></html>'
 
 def artwork():
-    return '<figure class="entry-art campus-art"><img src="/sit-campus.webp" alt="Seshadripuram Institute of Technology building with original Kannada and English facade lettering" width="400" height="313" fetchpriority="high"><figcaption>Seshadripuram Institute of Technology</figcaption></figure>'
+    # Original vector architectural study based on the SIT campus facade.
+    # Keep real signage as editable Unicode text rather than photographic pixels.
+    svg = """<svg viewBox="0 0 680 510" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="campus-title campus-desc">
+      <title id="campus-title">Seshadripuram Institute of Technology</title>
+      <desc id="campus-desc">Monochrome three-dimensional architectural study of the SIT building, with curved horizontal floor bands, continuous glazing, original Kannada and English signage, and the main entrance.</desc>
+      <defs>
+        <linearGradient id="sit-concrete" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ededed"/><stop offset=".32" stop-color="#c2c2c2"/><stop offset="1" stop-color="#727272"/></linearGradient>
+        <linearGradient id="sit-edge" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#c7c7c7"/><stop offset=".78" stop-color="#e9e9e9"/><stop offset="1" stop-color="#616161"/></linearGradient>
+        <linearGradient id="sit-glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#383838"/><stop offset=".46" stop-color="#151515"/><stop offset=".49" stop-color="#2e2e2e"/><stop offset="1" stop-color="#090909"/></linearGradient>
+        <linearGradient id="sit-side" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#919191"/><stop offset="1" stop-color="#282828"/></linearGradient>
+        <pattern id="sit-mullions" width="20" height="60" patternUnits="userSpaceOnUse"><path d="M1 0V60" stroke="#9a9a9a" stroke-opacity=".35" stroke-width=".7"/><path d="M3 0V60" stroke="#000" stroke-opacity=".65"/></pattern>
+        <radialGradient id="sit-shadow"><stop stop-color="#777" stop-opacity=".16"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      </defs>
+      <rect width="680" height="510" fill="#000"/>
+      <ellipse cx="338" cy="447" rx="319" ry="55" fill="url(#sit-shadow)"/>
+      <g fill="none" stroke="#545454" stroke-width=".75" opacity=".65">
+        <path d="M25 457 530 457 650 405 141 405ZM61 474 570 474 660 435M4 437 496 437 619 386M96 491 605 491"/>
+        <path d="M55 457 171 405M120 457 236 405M185 457 301 405M250 457 366 405M315 457 431 405M380 457 496 405M445 457 561 405"/>
+        <path d="M67 79V419M57 79H77M57 419H77M91 58H550M91 53V63M550 53V63" opacity=".55"/>
+      </g>
+      <path d="M85 423 525 442 639 389 189 376Z" fill="#292929" stroke="#666"/>
+      <path d="M95 95 498 95Q548 95 570 126L630 150V384L538 422 95 398Z" fill="url(#sit-glass)" stroke="#777" stroke-width="1.1"/>
+      <path d="M95 95H495Q546 95 570 126V401Q550 421 512 423L95 399Z" fill="url(#sit-mullions)" opacity=".75"/>
+      <path d="M570 126 630 150V384L538 422 558 404Z" fill="#0d0d0d" stroke="#505050"/>
+    """
+    for n,y in enumerate((97,147,197,247,297,347,397)):
+        depth=20 if n==0 else 16
+        svg += f"""<g>
+          <path d="M91 {y}L487 {y}Q537 {y} 558 {y+20}L630 {y+43}L630 {y+depth+43}L553 {y+depth+20}Q532 {y+depth} 486 {y+depth}L91 {y+depth}Z" fill="url(#sit-edge)" stroke="#aaaaaa" stroke-width=".7"/>
+          <path d="M91 {y+depth}L486 {y+depth}Q532 {y+depth} 553 {y+depth+20}L630 {y+depth+43}L630 {y+depth+48}L552 {y+depth+25}Q530 {y+depth+5} 486 {y+depth+5}H91Z" fill="#383838"/>
+          <path d="M558 {y+20}L630 {y+43}V{y+depth+43}L553 {y+depth+20}Z" fill="url(#sit-side)" opacity=".8"/>
+          <path d="M92 {y+1}H486Q535 {y+1} 557 {y+21}L629 {y+44}" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width=".8"/>
+          </g>"""
+    svg += """<path d="M91 97 91 84Q92 77 111 75L483 75Q536 76 553 100L565 113L630 136V150L558 126Q537 97 487 97Z" fill="url(#sit-concrete)" stroke="#bdbdbd" stroke-width=".9"/>
+      <path d="M95 84 487 84Q533 84 549 107" fill="none" stroke="#fff" stroke-opacity=".7"/>
+      <text x="307" y="92" text-anchor="middle" font-family="Noto Sans Kannada, Tunga, Nirmala UI, sans-serif" font-size="13" font-weight="700" fill="#171717">ಶೇಷಾದ್ರಿಪುರಂ ಇನ್‌ಸ್ಟಿಟ್ಯೂಟ್ ಆಫ್ ಟೆಕ್ನಾಲಜಿ</text>
+      <rect x="120" y="147" width="372" height="16" fill="#dedede"/>
+      <text x="306" y="159" text-anchor="middle" font-family="Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing=".32" fill="#111">SESHADRIPURAM INSTITUTE OF TECHNOLOGY</text>
+      <g transform="translate(307 306)"><circle r="11" fill="#292929" stroke="#ddd" stroke-width="2"/><circle r="8" fill="none" stroke="#b5b5b5" stroke-width=".8"/><text x="0" y="4" text-anchor="middle" font-size="10" font-family="Georgia, serif" fill="#fff">S</text></g>
+      <g stroke="#999" stroke-width=".8">
+        <path d="M213 370 365 370 405 352 253 352Z" fill="#c4c4c4"/>
+        <path d="M213 370 365 370V423H213Z" fill="#a1a1a1"/>
+        <path d="M365 370 405 352V402L365 423Z" fill="#555"/>
+        <path d="M234 383H343V423H234Z" fill="#111"/>
+        <path d="M234 383 257 372H365L343 383Z" fill="#444"/>
+        <path d="M234 423 343 423 361 430H222ZM222 430H361L374 437H210Z" fill="#6c6c6c"/>
+      </g>
+      <g fill="none" stroke="#838383" stroke-width=".8"><path d="M99 99L40 69H17M558 126 614 94H666M405 372 450 461H627"/><path d="M95 418H198M424 418H535"/></g>
+      <g font-family="Arial, sans-serif" font-size="9" letter-spacing="1.4" fill="#aaa"><text x="17" y="61">CURVED FACADE</text><text x="663" y="86" text-anchor="end">GLAZING</text><text x="627" y="453" text-anchor="end">MAIN ENTRANCE</text><text x="31" y="499">SIT / ARCHITECTURAL STUDY</text><text x="650" y="499" text-anchor="end">01 — ELEVATION</text></g>
+      <g stroke="#aaa" stroke-width=".8" fill="#000"><circle cx="99" cy="99" r="2.5"/><circle cx="558" cy="126" r="2.5"/><circle cx="405" cy="372" r="2.5"/></g>
+      </svg>"""
+    return '<figure class="entry-art campus-art">'+svg+'<figcaption>Seshadripuram Institute of Technology</figcaption></figure>'
 
 def login_form(token):
     return form('/login',token,field('Username','username',required=True)+field('Password','password',required=True,kind='password'),'Sign in')
