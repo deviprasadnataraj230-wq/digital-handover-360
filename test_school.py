@@ -111,6 +111,10 @@ class Workflow(unittest.TestCase):
         b.post(path+'/toggle',dict(task=str(second)),path)
         report=json.loads(b.req(path+'/export')[2])
         self.assertEqual(report['tracking']['completed'],2)
+        analytics=b.req('/')[2]
+        self.assertIn('Handover analytics',analytics)
+        self.assertIn('Activity completion: 100%',analytics)
+        self.assertIn('2 of 2 activities complete',analytics)
         self.assertTrue(all(t['completed_at'] for t in report['activities']))
         a.post('/logout',{},'/')
         self.assertEqual(a.req(path)[0],303)

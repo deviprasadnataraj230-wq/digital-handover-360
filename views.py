@@ -53,6 +53,30 @@ def register_view(token,msg):
     fields=field('Display name','name',required=True)+field('Username','username',required=True)+field('Password (6 characters minimum)','password',required=True,kind='password')+'<label>Role<select name="role"><option value="teacher">Teacher</option><option value="coordinator">School coordinator</option></select></label><details class="invite"><summary>Coordinator invitation</summary>'+field('Invitation code','invite',kind='password')+'</details>'
     return page('Register','<section class="entry-layout"><div class="entry-intro"><p class="eyebrow">School staff portal</p><h1>Create your staff account</h1><p>Register to manage your assigned teaching handovers.</p>'+artwork()+'</div><section class="auth panel"><h2>Create account</h2>'+form('/register',token,fields,'Create account')+'<p class="auth-switch">Already registered? <a href="/login">Sign in</a></p><small>Use fictional data for demonstrations. Do not enter identifiable student records.</small></section></section>',msg=msg)
 def audit(c,hid,u,action): c.execute('INSERT INTO audit(handover_id,actor,action) VALUES(?,?,?)',(hid,u['name'],action))
+def dashboard_charts(rows,task_map,stats):
+    from collections import Counter
+    from math import pi
+    total=sum(x['total'] for x in stats)
+    done=sum(x['completed'] for x in stats)
+    pct=round(100*done/total) if total else 0
+    states=Counter(task_state(task,ts) for ts in task_map.values() for task in ts)
+    handover_states=Counter(h['status'] for h in rows)
+    scores=[readiness(h,task_map[h['id']])[0] for h in rows]
+    avg=round(sum(scores)/len(scores)) if scores else 0
+    def ring(value,label,sub,has_data):
+        radius=46
+        circumference=2*pi*radius
+        return f'<div class="chart-ring"><svg viewBox="0 0 120 120" role="img" aria-label="{e(label)}: {value if has_data else "No data"}{ "%" if has_data else ""}"><circle cx="60" cy="60" r="{radius}" fill="none" stroke="#292929" stroke-width="10"/><circle cx="60" cy="60" r="{radius}" fill="none" stroke="#eeeeee" stroke-width="10" stroke-dasharray="{circumference*value/100:.2f} {circumference:.2f}" transform="rotate(-90 60 60)"/><text x="60" y="59" text-anchor="middle" dominant-baseline="middle" fill="#fafafa" font-size="23" font-weight="600">{str(value)+"%" if has_data else "—"}</text></svg><div><strong>{e(label)}</strong><small>{e(sub)}</small></div></div>'
+    def bars(items,denominator):
+        out=''
+        for label,count,color in items:
+            width=round(100*count/denominator) if denominator else 0
+            out+=f'<div class="chart-row"><div><span>{e(label)}</span><strong>{count}</strong></div><div class="chart-track"><span class="chart-fill {color}" style="width:{width}%"></span></div></div>'
+        return out
+    stages=[('Draft',handover_states['draft'],'neutral'),('Awaiting successor',handover_states['submitted'],'neutral'),('Coordinator review',handover_states['coordinator_review'],'warning'),('Approved',handover_states['approved'],'complete')]
+    activities=[('Completed',states['Completed'],'complete'),('Overdue',states['Overdue'],'overdue'),('Blocked',states['Blocked'],'warning'),('Due soon',states['Due soon'],'neutral'),('Upcoming',states['Upcoming'],'neutral'),('Unscheduled',states['Unscheduled'],'neutral')]
+    return '<section class="dashboard-analytics" aria-label="Live handover analytics"><div class="analytics-heading"><h2>Handover analytics</h2><small>All your assigned handovers · live records</small></div><div class="analytics-grid"><article class="panel chart-panel"><h3>Completion &amp; readiness</h3>'+ring(pct,'Activity completion',f'{done} of {total} activities complete',bool(total))+ring(avg,'Average readiness',f'{len(rows)} handovers',bool(rows))+'</article><article class="panel chart-panel"><h3>Handover status</h3>'+bars(stages,len(rows))+'<small>'+('Create a handover to see progress.' if not rows else 'Share of all assigned handovers')+'</small></article><article class="panel chart-panel"><h3>Activity status</h3>'+bars(activities,total)+'<small>Each activity appears in one status; blocked takes precedence over overdue.</small><a class="analytics-link" href="/tracker">Open task tracker →</a></article></div></section>'
+
 def dashboard(u,token,msg,q,status,pn):
     with db() as c:
         rows=c.execute("SELECT * FROM handovers WHERE (?='admin' OR owner=? OR successor=? OR coordinator=?) ORDER BY id DESC",(u['role'],u['id'],u['id'],u['id'])).fetchall()
@@ -65,6 +89,7 @@ def dashboard(u,token,msg,q,status,pn):
             cards.append(f'<article class="panel record"><p class="status {e(h["status"])}">{e(h["status"].replace("_"," "))}</p><h2><a href="/handover/{h["id"]}">{e(h["title"])}</a></h2><p>{e(h["organization"])} · {e(h["grade"])} · {e(h["subject"])}</p><progress max="100" value="{score}"></progress><p class="record-readiness">{score}% ready</p></article>')
     body=f'<div class="workspace-title"><div><p class="eyebrow">Overview</p><h1>Teaching handovers</h1><p>Signed in as {e(u["name"])}</p></div></div><section class="grid metrics"><article class="panel"><h2>{len(rows)}</h2>Total handovers</article><article class="panel"><h2>{sum(h["status"] in ("submitted","coordinator_review") for h in rows)}</h2>Awaiting approval</article><article class="panel"><h2>{sum(h["status"]=="approved" for h in rows)}</h2>Approved</article></section>'
     body+='<section class="tracker-strip"><a href="/tracker"><strong>'+str(sum(x['pending'] for x in stats))+'</strong> Open activities</a><a href="/tracker?state=Overdue"><strong>'+str(sum(x['overdue'] for x in stats))+'</strong> Overdue</a><a href="/tracker?state=Blocked"><strong>'+str(sum(x['blocked'] for x in stats))+'</strong> Blocked</a><a href="/tracker?state=Due+soon"><strong>'+str(sum(x['due_soon'] for x in stats))+'</strong> Due in 7 days</a></section>'
+    body+=dashboard_charts(rows,task_map,stats)
     if u['role'] in TEACHER_ROLES: body+='<p><a class="button" href="/new">New handover</a></p>'
     body+='<h2 class="records-heading">Handovers</h2><form method="get" action="/" class="filters">'+field('Search','q',q)+'<label>Status<select name="status">'+''.join(f'<option value="{s}" {"selected" if status==s else ""}>{s.replace("_"," ").title() or "All"}</option>' for s in ('','draft','submitted','coordinator_review','approved'))+'</select></label><button>Filter</button></form><section class="grid records">'+(''.join(cards) or '<div class="panel empty"><h3>No handovers found</h3><p>No matching handovers. Create a handover or change your search filters.</p></div>')+'</section>'
     for n in (pn-1,pn+1):
