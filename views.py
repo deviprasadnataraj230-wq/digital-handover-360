@@ -160,13 +160,13 @@ def dashboard(u,token,msg,q,status,pn):
     return page('Dashboard',body,u,token,msg)
 def detail(u,h,tasks,logs,token,q,msg,files):
     hid=h['id']; base=f'/handover/{hid}'; edit=can_edit(u,h); score,gaps,checks=readiness(h,tasks)
-    body=f'<a href="/">Dashboard</a><p class="eyebrow">{e(h["status"])}</p><h1>{e(h["title"])}</h1><p>{e(h["organization"])} · Incoming teacher: {e(h["recipient"]) or "Not assigned"} · Coordinator: {e(h["reviewer"]) or "Not assigned"}</p><section class="panel"><h2>Class details</h2>' + (form(base+"/context",token,"".join(field(label,key,h[key],True,"date" if key=="transfer_date" else "text") for key,label in CONTEXT_FIELDS.items()),"Update class details") if edit else "".join(f"<p>{e(label)}: {e(h[key])}</p>" for key,label in CONTEXT_FIELDS.items())) + f'</section><section class="panel"><h2>Readiness · {score}%</h2><progress max="100" value="{score}"></progress>'+''.join(f'<p class="check-row {"ok" if ok else "missing"}"><span>{"✓" if ok else "○"}</span>{e(label)}</p>' for label,ok in checks)+'</section><section class="panel"><h2>Teaching notes</h2><p>Use class-level information only. Do not enter identifiable student details.</p>'
+    body=f'<a href="/">Dashboard</a><p class="eyebrow">{e(h["status"])}</p><h1>{e(h["title"])}</h1><p>{e(h["organization"])} · Incoming teacher: {e(h["recipient"]) or "Not assigned"} · Coordinator: {e(h["reviewer"]) or "Not assigned"}</p><section class="panel"><h2>Class details</h2>' + (form(base+"/context",token,"".join(field(label,key,h[key],True,"date" if key=="transfer_date" else "text") for key,label in CONTEXT_FIELDS.items()),"Update class details") if edit else "".join(f"<p>{e(label)}: {e(h[key])}</p>" for key,label in CONTEXT_FIELDS.items())) + f'</section><section class="panel" id="readiness"><h2>Readiness · {score}%</h2><progress max="100" value="{score}"></progress>'+''.join(f'<p class="check-row {"ok" if ok else "missing"}"><span>{"✓" if ok else "○"}</span>{e(label)}</p>' for label,ok in checks)+'</section><section class="panel"><h2>Teaching notes</h2><p>Use class-level information only. Do not enter identifiable student details.</p>'
     if edit:
-        body+='<section class="panel"><h2>Staff assignment</h2><p>Drafts can be saved without an incoming teacher. Use a registered teacher username before submission.</p>'+form(base+'/assign',token,field('Incoming teacher username','successor',h['recipient_username'] or '')+field('School coordinator username (optional)','coordinator',h['reviewer_username'] or ''),'Save staff assignment')+'</section>'
+        body+='<section class="panel" id="staff-assignment"><h2>Staff assignment</h2><p>Drafts can be saved without an incoming teacher. Use a registered teacher username before submission.</p>'+form(base+'/assign',token,field('Incoming teacher username','successor',h['recipient_username'] or '')+field('School coordinator username (optional)','coordinator',h['reviewer_username'] or ''),'Save staff assignment')+'</section>'
     body+='<div class="record-tools"><a class="secondary-button" href="'+base+'/export">Download handover report ↓</a><a class="secondary-button" href="/tracker">View task tracker ↗</a></div>'
     knowledge=''.join(f'<label>{e(label)}<textarea name="{key}">{e(h[key])}</textarea></label>' for key,label in FIELDS.items())
     body+=form(base+'/save',token,knowledge,'Save knowledge') if edit else ''.join(f'<h3>{e(label)}</h3><p class="preserve">{e(h[key]) or "Not recorded"}</p>' for key,label in FIELDS.items())
-    body+='</section><section class="panel"><h2>Upcoming lessons, assessments and duties</h2>'
+    body+='</section><section class="panel" id="activities"><h2>Upcoming lessons, assessments and duties</h2>'
     stats=summary(tasks)
     body+=f'<p>{stats["completed"]} of {stats["total"]} activities completed · {stats["overdue"]} overdue · {stats["blocked"]} blocked</p><progress max="100" value="{stats["progress"]}"></progress>'
     def dependency_options(t):
@@ -182,7 +182,8 @@ def detail(u,h,tasks,logs,token,q,msg,files):
         if prerequisite: body+='<p>Prerequisite: '+e(prerequisite)+'</p>'
         if t['completed_at']: body+='<p>Completed at: '+e(t['completed_at'])+'</p>'
         if edit: body+=form(base+'/task_edit',token,hidden+taskfields(t),'Update activity')
-        if edit or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved')): body+=form(base+'/toggle',token,hidden,'Reopen' if t['done'] else 'Mark complete')
+        if t['block_reason']: body+='<p>External blocker: '+e(t['block_reason'])+'</p>'
+        body+=activity_actions(u,h,t,tasks,token)
         body+='</article>'
     if edit: body+=form(base+'/task',token,taskfields(dict(title='',due='',priority='Medium',dependency='',category='Other')),'Add activity')
     if edit: body+=form(base+'/no_tasks',token,'<p>'+('No pending activities declared.' if h['no_open_tasks'] else 'If there is nothing pending, explicitly record that fact.')+'</p>','Undo declaration' if h['no_open_tasks'] else 'Declare no pending activities')
@@ -190,12 +191,42 @@ def detail(u,h,tasks,logs,token,q,msg,files):
     if edit: body+=f'<form method="post" enctype="multipart/form-data" action="{base}/upload"><input type="hidden" name="csrf" value="{e(token)}"><label>File (4 MB maximum)<input type="file" name="file" required></label><button>Upload document</button></form>'
     body+='</section><section class="panel"><h2>Find teaching information</h2><p>Search this handover for syllabus, classroom routines, contacts or pending assessments.</p><form method="get">'+field('Ask a question','q',q,True)+'<button>Ask</button></form>'
     if q: body+='<p class="preserve">'+e(assistant_answer(h,tasks,q))+'</p>'
-    body+='</section><section class="panel"><h2>Approval</h2>'
-    if edit: body+=form(base+'/submit',token,'','Submit for approval')
+    body+='</section><section class="panel" id="approval"><h2>Approval</h2>'
+    if edit:
+        body+='<p>Assign an incoming teacher and complete every readiness check before submission.</p>'+form(base+'/submit',token,'','Submit for approval')
     if u['id']==h['successor'] and h['status']=='submitted': body+=form(base+'/approve',token,'','Accept teaching handover')+form(base+'/return',token,field('Revision reason','reason',required=True),'Request revision')
     if u['id']==h['coordinator'] and h['status']=='coordinator_review': body+=form(base+'/finalize',token,'','Give final school approval')+form(base+'/return',token,field('Revision reason','reason',required=True),'Request correction')
     body+='</section><section class="panel"><h2>Activity history</h2>'+''.join(f'<p>{e(l["created"])} · {e(l["actor"])} · {e(l["action"])}</p>' for l in logs)+'</section>'
     return page(h['title'],body,u,token,msg)
+
+def approval_panel(u,h,token,tasks):
+    base=f'/handover/{h["id"]}'
+    status=h['status']
+    out=f'<article class="approval-record"><div><a href="{base}"><strong>{e(h["title"])}</strong></a><small>{e(status.replace("_"," ").title())} · {readiness(h,tasks)[0]}% ready</small></div><div class="approval-actions">'
+    if can_edit(u,h):
+        if not h['successor']: out+=f'<a class="button" href="{base}#staff-assignment">Assign incoming teacher</a>'
+        elif readiness(h,tasks)[0]!=100: out+=f'<a class="button" href="{base}#readiness">Complete readiness checks</a>'
+        else: out+=form(base+'/submit',token,'<input type="hidden" name="return_to" value="tracker">','Submit for approval')
+    elif u['id']==h['successor'] and status=='submitted':
+        out+=form(base+'/approve',token,'<input type="hidden" name="return_to" value="tracker">','Accept teaching handover')
+        out+=f'<a href="{base}#approval">Request revision</a>'
+    elif u['id']==h['coordinator'] and status=='coordinator_review':
+        out+=form(base+'/finalize',token,'<input type="hidden" name="return_to" value="tracker">','Give final school approval')
+        out+=f'<a href="{base}#approval">Request correction</a>'
+    elif status=='approved': out+='<span class="status approved">Approved</span>'
+    else: out+='<small>'+('Waiting for outgoing teacher to submit' if status=='draft' else 'Waiting for incoming teacher' if status=='submitted' else 'Waiting for coordinator')+'</small>'
+    return out+'</div></article>'
+
+def activity_actions(u,h,t,tasks,token,tracker=False):
+    if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return ''
+    base=f'/handover/{h["id"]}'
+    hidden=f'<input type="hidden" name="task" value="{t["id"]}">'+('<input type="hidden" name="return_to" value="tracker">' if tracker else '')
+    out='<div class="activity-actions">'
+    if t['done'] or task_state(t,tasks)!='Blocked': out+=form(base+'/toggle',token,hidden,'Reopen' if t['done'] else 'Mark complete')
+    if not t['done']:
+        if t['block_reason']: out+=form(base+'/unblock',token,hidden,'Clear blocker')
+        else: out+='<details><summary>Block activity</summary>'+form(base+'/block',token,hidden+field('Blocker reason','block_reason',required=True),'Save blocker')+'</details>'
+    return out+'</div>'
 
 def tracker_view(u,token,msg,groups,state,q):
     all_rows=[]
@@ -213,11 +244,13 @@ def tracker_view(u,token,msg,groups,state,q):
     stats=[summary(tasks) for _,tasks in groups]
     body='<p class="eyebrow">WORKSPACE / TRACKING</p><h1>Continuity tracker</h1><p>Open work across your assigned handovers. Deadline status uses the school time zone.</p>'
     body+='<section class="tracker-strip">'+''.join(f'<a href="/tracker?state={e(urlencode({"s":label})[2:])}"><strong>{sum(x[key] for x in stats)}</strong>{e(label)}</a>' for key,label in (('overdue','Overdue'),('blocked','Blocked'),('due_soon','Due soon'),('completed','Completed')))+'</section>'
+    body+='<section class="panel tracker-approvals"><h2>Handover approvals</h2><p>Track every handover, including unassigned drafts. Approval actions appear for the responsible account.</p>'+(''.join(approval_panel(u,h,token,tasks) for h,tasks in groups) or '<p>No handovers yet.</p>')+'</section>'
+    body+='<section class="panel"><h2>Manage activities</h2><p>Add activities to a draft to populate this tracker. External blockers can be recorded or cleared independently of prerequisites.</p>'+(''.join(f'<a class="tracker-add" href="/handover/{h["id"]}#activities">{"Add / edit activities" if can_edit(u,h) else "View activities"} · {e(h["title"])} ({len(tasks)})</a>' for h,tasks in groups) or '<a href="/">Open dashboard to get started</a>')+'</section>'
     body+='<form method="get" class="filters" action="/tracker">'+field('Search activities','q',q)+'<label>Status<select name="state">'+''.join(f'<option value="{e(v)}" {"selected" if v==state else ""}>{e(v or "All activities")}</option>' for v in ('',*states))+'</select></label><button>Filter</button></form>'
-    body+='<section class="panel tracker-table"><div class="table-scroll"><table><thead><tr><th>Activity</th><th>Handover / owner</th><th>Deadline</th><th>Priority</th><th>Status</th><th>Prerequisite</th></tr></thead><tbody>'
+    body+='<section class="panel tracker-table"><div class="table-scroll"><table><thead><tr><th>Activity</th><th>Handover / owner</th><th>Deadline</th><th>Priority</th><th>Status</th><th>Blocker / prerequisite</th><th>Actions</th></tr></thead><tbody>'
     for h,t,st,dep in rows:
         owner=h['sender'] if h['status']=='draft' else h['recipient']
-        body+=f'<tr><td><a href="/handover/{h["id"]}">{e(t["title"])}</a><small>{e(t["category"])}</small></td><td>{e(h["title"])}<small>{e(owner)}</small></td><td>{e(t["due"]) or "Not set"}</td><td>{e(t["priority"])}</td><td><span class="status state-{e(st.lower().replace(" ","-"))}">{e(st)}</span></td><td>{e(dep or t["dependency"]) or "—"}</td></tr>'
-    if not rows: body+='<tr><td colspan="6">No matching activities. Add tasks in a teaching handover.</td></tr>'
+        body+=f'<tr><td><a href="/handover/{h["id"]}">{e(t["title"])}</a><small>{e(t["category"])}</small></td><td>{e(h["title"])}<small>{e(owner)}</small></td><td>{e(t["due"]) or "Not set"}</td><td>{e(t["priority"])}</td><td><span class="status state-{e(st.lower().replace(" ","-"))}">{e(st)}</span></td><td>{e(t["block_reason"] or dep or t["dependency"]) or "—"}</td><td>{activity_actions(u,h,t,next(ts for record,ts in groups if record["id"]==h["id"]),token,True) or "View only"}</td></tr>'
+    if not rows: body+='<tr><td colspan="7">No matching activities. Use the handover links above to add tasks or change the filter.</td></tr>'
     body+='</tbody></table></div></section>'
     return page('Continuity tracker',body,u,token,msg)

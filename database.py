@@ -91,7 +91,7 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_attempts ON attempts(ip,created);
         CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires);""")
         # Add school-specific fields without deleting existing records.
-        additions={'handovers':{'grade':"TEXT NOT NULL DEFAULT ''",'subject':"TEXT NOT NULL DEFAULT ''",'term':"TEXT NOT NULL DEFAULT ''",'transfer_date':"TEXT NOT NULL DEFAULT ''",'coordinator':'BIGINT REFERENCES users(id)','no_open_tasks':'INTEGER NOT NULL DEFAULT 0'},'tasks':{'category':"TEXT NOT NULL DEFAULT 'Other'",'depends_on':'BIGINT REFERENCES tasks(id)','completed_at':"TEXT NOT NULL DEFAULT ''"}}
+        additions={'handovers':{'grade':"TEXT NOT NULL DEFAULT ''",'subject':"TEXT NOT NULL DEFAULT ''",'term':"TEXT NOT NULL DEFAULT ''",'transfer_date':"TEXT NOT NULL DEFAULT ''",'coordinator':'BIGINT REFERENCES users(id)','no_open_tasks':'INTEGER NOT NULL DEFAULT 0'},'tasks':{'category':"TEXT NOT NULL DEFAULT 'Other'",'depends_on':'BIGINT REFERENCES tasks(id)','completed_at':"TEXT NOT NULL DEFAULT ''",'block_reason':"TEXT NOT NULL DEFAULT ''"}}
         for table, columns in additions.items():
             existing=set() if DATABASE_URL else {row[1] for row in c.execute(f'PRAGMA table_info({table})').fetchall()}
             for col,typ in columns.items():

@@ -185,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
                 hid=c.execute('INSERT INTO handovers(title,organization,owner,successor,coordinator,grade,subject,term,transfer_date) VALUES(?,?,?,?,?,?,?,?,?)',(values['title'],values['organization'],u['id'],r['id'] if r else None,coord['id'] if coord else None,*[values[k] for k in CONTEXT_FIELDS])).lastrowid
                 audit(c,hid,u,'Created teaching handover')
             return self.redirect(f'/handover/{hid}','Handover saved as draft.' if not r else 'Handover created.')
-        m=re.fullmatch(r'/handover/(\d+)/(save|task|task_edit|toggle|submit|approve|return|context|no_tasks|finalize|assign)',path)
+        m=re.fullmatch(r'/handover/(\d+)/(save|task|task_edit|toggle|submit|approve|return|context|no_tasks|finalize|assign|block|unblock)',path)
         if not m: return self.fail(404)
         hid=int(m[1]); op=m[2]; target=f'/handover/{hid}'
         with db() as c:
@@ -232,6 +232,17 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     if not c.execute('UPDATE tasks SET title=?,due=?,priority=?,dependency=?,category=?,depends_on=? WHERE id=? AND handover_id=?',(title,due,p,dep,category,dep_id,task_id,hid)).rowcount: return self.fail(404)
                 audit(c,hid,u,('Added activity: ' if op=='task' else 'Updated activity: ')+title)
+            elif op in ('block','unblock'):
+                if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return self.fail()
+                raw=get('task',20)
+                if not raw.isdigit(): return self.fail(404)
+                task=c.execute('SELECT * FROM tasks WHERE id=? AND handover_id=?',(int(raw),hid)).fetchone()
+                if not task: return self.fail(404)
+                if task['done']: return self.redirect(target,'Reopen the activity before blocking it.')
+                reason=get('block_reason',300) if op=='block' else ''
+                if op=='block' and not reason: return self.redirect(target,'Enter a blocker reason.')
+                c.execute('UPDATE tasks SET block_reason=? WHERE id=? AND handover_id=?',(reason,task['id'],hid))
+                audit(c,hid,u,('Blocked activity: '+reason+' — ' if reason else 'Cleared external blocker: ')+task['title'])
             elif op=='toggle':
                 if not (can_edit(u,h) or (u['id']==h['successor'] and h['status'] in ('submitted','coordinator_review','approved'))): return self.fail()
                 raw=get('task',20)
@@ -240,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                 tasks=c.execute('SELECT * FROM tasks WHERE handover_id=?',(hid,)).fetchall()
                 task=next((t for t in tasks if t['id']==tid),None)
                 if not task: return self.fail(404)
-                if not task['done'] and task_state(task,tasks)=='Blocked': return self.redirect(target,'Finish the prerequisite activity first.')
+                if not task['done'] and task_state(task,tasks)=='Blocked': return self.redirect(target,'Clear the external blocker first.' if task['block_reason'] else 'Finish the prerequisite activity first.')
                 if task['done'] and any(t['depends_on']==tid and t['done'] for t in tasks): return self.redirect(target,'Reopen completed dependent activities first.')
                 from datetime import datetime, timezone
                 done=0 if task['done'] else 1
@@ -261,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                 status='draft' if op=='return' else ('coordinator_review' if op=='approve' and h['coordinator'] else 'approved')
                 c.execute('UPDATE handovers SET status=? WHERE id=?',(status,hid))
                 audit(c,hid,u,'Requested revision: '+get('reason',500) if op=='return' else 'Incoming teacher accepted' if status=='coordinator_review' else 'Approved teaching handover')
-        return self.redirect(target,'Changes saved.')
+        return self.redirect('/tracker' if get('return_to',20)=='tracker' else target,'Changes saved.')
 
 if __name__=='__main__':
     init_db(); port=int(os.environ.get('HANDOVER_PORT','5000')); server=ThreadingHTTPServer((os.environ.get('HANDOVER_HOST','127.0.0.1'),port),Handler)

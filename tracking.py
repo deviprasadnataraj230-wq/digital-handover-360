@@ -20,6 +20,7 @@ def dependency_valid(tasks,task_id,dependency_id):
 
 def task_state(task,tasks,day=None):
     if task['done']: return 'Completed'
+    if task['block_reason']: return 'Blocked'
     if task['depends_on']:
         prior=next((t for t in tasks if t['id']==task['depends_on']),None)
         if not prior or not prior['done']: return 'Blocked'
