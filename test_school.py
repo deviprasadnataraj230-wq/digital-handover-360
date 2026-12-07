@@ -12,19 +12,20 @@ from hosted import application
 
 class Client:
     def __init__(self): self.cookie=''
-    def req(self,path,values=None):
+    def req(self,path,values=None,raw=None,content_type='application/x-www-form-urlencoded',binary=False):
         env={};setup_testing_defaults(env)
         route,_,query=path.partition('?')
         env['PATH_INFO']=route;env['QUERY_STRING']=query
         env['HTTP_COOKIE']=self.cookie
         env['REMOTE_ADDR']='127.0.0.1'
-        env['REQUEST_METHOD']='POST' if values is not None else 'GET'
-        data=urlencode(values).encode() if values is not None else b''
-        env['CONTENT_LENGTH']=str(len(data));env['CONTENT_TYPE']='application/x-www-form-urlencoded';env['wsgi.input']=BytesIO(data)
+        env['REQUEST_METHOD']='POST' if values is not None or raw is not None else 'GET'
+        data=raw if raw is not None else urlencode(values).encode() if values is not None else b''
+        env['CONTENT_LENGTH']=str(len(data));env['CONTENT_TYPE']=content_type;env['wsgi.input']=BytesIO(data)
         response={}
         def start(status,headers):
             response['status']=int(status.split()[0]);response['headers']=dict(headers)
-        body=b''.join(application(env,start)).decode()
+        body=b''.join(application(env,start))
+        if not binary: body=body.decode()
         if 'Set-Cookie' in response['headers']: self.cookie=response['headers']['Set-Cookie'].split(';')[0]
         return response['status'],response['headers'],body
     def post(self,path,values,source=None):
@@ -44,6 +45,10 @@ class Workflow(unittest.TestCase):
             client.post('/logout',{},'/')
             client.post('/login',dict(username=username,password=password))
             self.assertIn('Teaching handovers',client.req('/')[2])
+        visitor=Client()
+        self.assertIn('action="/login"',visitor.req('/')[2])
+        self.assertNotIn('No loose ends',visitor.req('/')[2])
+        self.assertEqual(visitor.req('/login',dict(username='nonexistent',password='wrong'))[0],403)
         client=Client()
         status,headers,_=client.post('/register',dict(name='Fictional teacher',username='short'+suffix,password='short',role='teacher'))
         self.assertEqual(status,303)
@@ -70,7 +75,17 @@ class Workflow(unittest.TestCase):
         status,_,_=a.post(path+'/task',dict(title='Prepare assessment',due='2027-01-06',priority='High',dependency='Coordinator review',category='Assessment'),path)
         self.assertEqual(status,303)
         self.assertIn('100%',a.req(path)[2])
+        token=re.search(r'name="csrf" value="([^"]+)"',a.req(path)[2]).group(1)
+        boundary='fictional-file-test'
+        content=b'Fictional lesson plan: practice linear equations.'
+        raw=(f'--{boundary}\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n{token}\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="lesson.txt"\r\nContent-Type: text/plain\r\n\r\n').encode()+content+f'\r\n--{boundary}--\r\n'.encode()
+        self.assertEqual(a.req(path+'/upload',raw=raw,content_type='multipart/form-data; boundary='+boundary)[0],303)
+        view=a.req(path)[2]
+        link=re.search(r'href="(/handover/\d+/file/\d+)">lesson.txt',view).group(1)
+        self.assertEqual(b.req(link,binary=True)[2],content)
+        self.assertEqual(d.req(link)[0],403)
         report=json.loads(a.req(path+'/export')[2])
+        self.assertEqual(report['documents'][0]['filename'],'lesson.txt')
         first=report['activities'][0]['id']
         a.post(path+'/task',dict(title='Publish assessment',due='2027-01-07',priority='High',dependency='',category='Assessment',depends_on=str(first)),path)
         report=json.loads(a.req(path+'/export')[2])
